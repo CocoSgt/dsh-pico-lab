@@ -1,6 +1,6 @@
 /** PICO 世界工坊的本体：依赖检查与安装、从模板生成世界、在 Unity 编辑器里试玩、配音切分、部署。DSH 工具和命令行共用。 */
 import { spawn, execFile } from 'node:child_process'
-import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -171,6 +171,8 @@ export function createWorld(o: Options, a: CreateArgs) {
   mkdirSync(dir, { recursive: true })
 
   cpSync(join(TEMPLATE, 'unity'), dir, { recursive: true })
+  // npm drops files named .gitignore from packages, so the template ships it as gitignore
+  if (existsSync(join(dir, 'gitignore'))) renameSync(join(dir, 'gitignore'), join(dir, '.gitignore'))
   const course = join(dir, 'Assets/PicoWorld/Scripts/Course')
   mkdirSync(course, { recursive: true })
   const sub = (s: string) => s.replaceAll('__TITLE__', title).replaceAll('__AUDIENCE__', a.audience ?? '（写清楚：谁来上这堂课，他们已经知道什么）').replaceAll('__PITCH__', a.pitch ?? '（这堂课让人真正弄懂的那一件事）')

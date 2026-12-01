@@ -19,6 +19,7 @@ test('starter world: placeholders filled, script and code agree', async () => {
   assert.doesNotMatch(ps, /__[A-Z_]+__/)
   assert.match(readFileSync(join(w.dir, 'Assets/PicoWorld/Scripts/Course/Course.cs'), 'utf8'), /Title = "光合作用"/)
   assert.match(readFileSync(join(w.dir, 'WORLD.md'), 'utf8'), /初中生/)
+  assert.ok(existsSync(join(w.dir, '.gitignore')) && !existsSync(join(w.dir, 'gitignore')))
   const c = await core.checkWorld(o, w.dir)
   assert.equal(c.check.ok, true, JSON.stringify(c.check))
   assert.equal(c.check.missingNarration.length, 6)
