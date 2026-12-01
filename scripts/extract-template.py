@@ -113,6 +113,8 @@ def main():
     for f in (W / "Shaders").glob("*.shader"):
         copy(f, P / "Shaders" / f.name, rename)
     copy(W / "Fonts/NotoSansSC-Medium.ttf", P / "Fonts/NotoSansSC-Medium.ttf")
+    for f in (W / "Resources/Audio").glob("*.wav"):   # the ambience bed (Lesson plays Resources/Audio/ambient)
+        copy(f, P / "Resources/Audio" / f.name)
     for f in (W / "Resources/SFX").glob("*.wav"):
         copy(f, P / "Resources/SFX" / f.name)
 

@@ -35,7 +35,8 @@ namespace PicoWorld
                 _tile.Rule(Art.Amber, 0.9f);
             };
 
-            yield return L.WaitFor(() => _touched, "c0_hint", "伸出手指，碰一下面前的方块。");
+            // nothing is said at first: the tile answers an approaching hand, then a ghost hand shows the poke, then the voice
+            yield return L.WaitFor(() => _touched, "c0_hint", "伸出手指，碰一下面前的方块。", cue: Cue.Poke(() => _tile.transform.position));
             yield return L.Say("c0_b", "手指碰到的地方会亮起来。接下来的每一节，都从这样一个动作开始。");
             yield return new WaitForSeconds(1f);
         }

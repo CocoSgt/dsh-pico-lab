@@ -16,6 +16,11 @@ namespace PicoWorld
         public Transform Root { get; internal set; }
         public abstract string Title { get; }
         public abstract IEnumerator Play();
+        /// <summary>
+        /// A prelude plays before the numbered chapters (the opening): it gets no title card of its own and
+        /// does not count in the chapter numbers shown on the cards that follow.
+        /// </summary>
+        public virtual bool Prelude => false;
     }
 
     /// <summary>
@@ -107,6 +112,12 @@ namespace PicoWorld
         {
             yield return new WaitForSeconds(1.0f);
             BuildSubtitle();
+            int number = 0;   // chapter number on the title cards; preludes are not counted
+            for (int i = 0; i < startAt && i < order.Length; i++)
+            {
+                var skipped = Type.GetType("PicoWorld." + order[i]);
+                if (skipped != null && !IsPrelude(skipped)) number++;
+            }
             for (int i = startAt; i < order.Length; i++)
             {
                 var type = Type.GetType("PicoWorld." + order[i]);
@@ -120,8 +131,12 @@ namespace PicoWorld
                 ch.Root = root;
                 Debug.Log($"[PicoWorld] chapter {i}: {ch.Title} at {Time.time:F1}s");
                 _report.chapters.Add(new ChapterEntry { index = i, type = order[i], title = ch.Title, start = Time.time });
-                yield return ShowTitle(i, order[i], ch.Title);
-                StartCoroutine(Veil(0f, 0.8f));          // the scene comes up out of the dark
+                if (ch.Prelude) StartCoroutine(Veil(0f, 1.4f));   // the opening simply comes up out of the dark
+                else
+                {
+                    yield return ShowTitle(number++, order[i], ch.Title);
+                    StartCoroutine(Veil(0f, 0.8f));      // the scene comes up out of the dark
+                }
                 yield return ch.Play();
                 StartCoroutine(FadeAway(root, 0.7f));
                 yield return Veil(1f, 0.7f);             // dip to dark; the next title is set on it
@@ -135,6 +150,8 @@ namespace PicoWorld
                 System.IO.File.WriteAllText("Builds/autoplay/report.json", JsonUtility.ToJson(_report, true));
             }
         }
+
+        static bool IsPrelude(Type t) => t.Name.StartsWith("ChIntro");
 
         /// <summary>Re-reads the head pose; chapters place things relative to it.</summary>
         public void Recenter()
@@ -271,20 +288,58 @@ namespace PicoWorld
         public void SayAsync(string key, string subtitle) => StartCoroutine(Say(key, subtitle));
 
         /// <summary>
-        /// Wait until done() is true. If it takes longer than hintAfter seconds, give the short action hint
-        /// once, then again every 20 s.
+        /// How long the current wait has dragged on, as 0 → 1 (it starts to rise after 8 s and is full at 12 s).
+        /// Props that beckon scale their motion by (1 + Urge): the first step of a hint is the prop itself
+        /// asking a little more plainly.
         /// </summary>
-        public IEnumerator WaitFor(Func<bool> done, string hintKey, string hint, float hintAfter = 12f)
+        public float Urge { get; private set; }
+
+        GhostHand _ghost;
+
+        /// <summary>
+        /// Wait until done() is true. Nothing is said at first: the prop beckons on its own. The hint then
+        /// grows in steps — the beckoning gets larger (<see cref="Urge"/>, from 8 s), a ghost hand performs the
+        /// gesture once (the cue, from ~15 s, again every 11 s), and only after hintAfter seconds (25 by
+        /// default) does the voice offer its line, then again every 20 s.
+        /// </summary>
+        public IEnumerator WaitFor(Func<bool> done, string hintKey, string hint, float hintAfter = 25f, Cue cue = null)
         {
-            float t = 0, nextHint = hintAfter;
+            float t = 0, nextHint = hintAfter, nextGhost = cue != null ? cue.ghostAfter : float.PositiveInfinity;
+            var simFrom = At(new Vector3(0.22f, -0.3f, 0.2f));
+            bool ghostShown = false;
+            int shots = 0;
             while (!done())
             {
                 t += Time.deltaTime;
-                if (Autopilot && t > 1.5f)
+                Urge = Mathf.Clamp01((t - 8f) / 4f);
+                if (Autopilot)
                 {
-                    Debug.Log("[PicoWorld] autopilot: skipped wait " + hintKey);
-                    _report.skippedWaits.Add(hintKey);
-                    yield break;
+                    // Test run: a puppet hand comes close (so approach feedback shows in the screenshots),
+                    // then the ghost hand demonstrates, then the wait is skipped.
+                    Urge = Mathf.Clamp01(t / 1.2f);
+                    if (cue != null && shots == 0 && t > 1.35f) { shots = 1; ScreenCapture.CaptureScreenshot($"Builds/autoplay/{_shotN++:D2}_{hintKey}_near.png"); }
+                    if (cue != null && shots == 1 && t > 2.3f) { shots = 2; ScreenCapture.CaptureScreenshot($"Builds/autoplay/{_shotN++:D2}_{hintKey}_ghost.png"); }
+                    if (cue != null && Hands.I != null && t < 1.5f)
+                        Hands.I.Simulate(true, Vector3.Lerp(simFrom, cue.at() + Facing * new Vector3(0.02f, -0.02f, -0.06f), WorldKit.EaseInOut(t / 1.2f)));
+                    else if (cue != null && !ghostShown)
+                    {
+                        ghostShown = true;
+                        if (Hands.I != null) Hands.I.StopSimulating();
+                        ShowGhost(cue);
+                    }
+                    if (t > (cue != null ? 4.2f : 1.5f))
+                    {
+                        Debug.Log("[PicoWorld] autopilot: skipped wait " + hintKey);
+                        _report.skippedWaits.Add(hintKey);
+                        break;
+                    }
+                    yield return null;
+                    continue;
+                }
+                if (t > nextGhost && (_ghost == null || !_ghost.Busy))
+                {
+                    nextGhost = t + 11f;
+                    ShowGhost(cue);
                 }
                 if (hint != null && t > nextHint)
                 {
@@ -293,6 +348,15 @@ namespace PicoWorld
                 }
                 yield return null;
             }
+            Urge = 0;
+            if (_ghost != null) _ghost.Hide();
+            if (Autopilot && Hands.I != null) Hands.I.StopSimulating();
+        }
+
+        void ShowGhost(Cue cue)
+        {
+            if (_ghost == null) _ghost = GhostHand.Create();
+            _ghost.Show(cue, Facing);
         }
 
         // ---------------- sound ----------------
@@ -311,12 +375,12 @@ namespace PicoWorld
         AudioClip Tone(string name)
         {
             if (_tones.TryGetValue(name, out var c)) return c;
-            float freq = name switch { "snap" => 880, "pop" => 660, "whoosh" => 220, "error" => 180, "done" => 523, _ => 440 };
-            int rate = 44100, n = (int)(rate * 0.18f);
+            float freq = name switch { "snap" => 880, "pop" => 660, "whoosh" => 220, "error" => 180, "done" => 523, "tick" => 1568, _ => 440 };
+            int rate = 44100, n = (int)(rate * (name == "tick" ? 0.05f : 0.18f));
             var data = new float[n];
             for (int i = 0; i < n; i++)
             {
-                float t = i / (float)rate, env = Mathf.Exp(-t * 18f);
+                float t = i / (float)rate, env = Mathf.Exp(-t * (name == "tick" ? 90f : 18f));
                 data[i] = env * 0.35f * (Mathf.Sin(2 * Mathf.PI * freq * t) + 0.3f * Mathf.Sin(2 * Mathf.PI * freq * 2 * t));
             }
             c = AudioClip.Create(name, n, 1, rate, false);

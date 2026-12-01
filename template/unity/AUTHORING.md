@@ -33,11 +33,13 @@ public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英�
         // 2. 讲
         yield return L.Say("c2_a", "意思相近的词，会被放到一起。");
 
-        // 3. 等手：完成前不往下讲；超过 12 秒没动，播一次简短的动作提示（示）
+        // 3. 等手：完成前不往下讲。提示分级：物件自己比划（越等幅度越大，L.Urge）→ 约 15 秒虚影手示范一次
+        //    （cue）→ 25 秒才播一句邀请口吻的兜底提示（示）
         bool done = false;
         var g = tile.gameObject.AddComponent<Grabbable>();
         g.onRelease = _ => done = true;
-        yield return L.WaitFor(() => done, "c2_hint", "捏住“猫”，放到动物那一片。");
+        yield return L.WaitFor(() => done, "c2_hint", "这些词，可以各自放进它们该去的那一片。",
+            cue: Cue.Drag(() => tile.transform.position, () => Root.TransformPoint(animalZone)));
 
         // 4. 接续
         yield return L.Say("c2_b", "你凭语感完成的归类，模型是从文本里自己学出来的。");
@@ -47,16 +49,24 @@ public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英�
 
 写完把类名加进 `Course.cs` 的 `Order`。
 
+**开场（序幕）**：类名以 `ChIntro` 开头的章节是序幕（或覆写 `public override bool Prelude => true`）：没有标题卡、不占章节编号，直接从暗处亮起。放在 `Order` 第一个。示例《走进大模型》的 `ChIntro` 是一段不念课名、只用画面和三句旁白讲完全貌的开场，等观众伸手碰一下光点才进第一章。
+
 ### 能用的东西
 
 - **位置**：每章开始时以观众的头为原点、面向前方（`L.Origin`、`L.Facing`）。本地坐标 x 右、y 上、z 前。要碰的东西放在 `L.reach`（0.38 米，伸手可及），只看的东西放在 `L.read`（0.85 米）。要碰的东西别低于原点下 16 厘米：字幕卡挂在那下面。
-- **旁白**：`L.Say(key, 字幕)` 播 `Resources/Narration/<key>`，同时出字幕；没有录音时按字数等一段阅读时间，所以没配音也能先跑通。`L.SayAsync` 不等。`L.WaitFor(条件, hintKey, 提示)` 等手。
+- **旁白**：`L.Say(key, 字幕)` 播 `Resources/Narration/<key>`，同时出字幕；没有录音时按字数等一段阅读时间，所以没配音也能先跑通。`L.SayAsync` 不等。
+- **等手** `L.WaitFor(条件, hintKey, 提示, hintAfter = 25, cue)`：一开始什么都不说，物件自己比划；`L.Urge`（0..1，等 8 秒后开始涨）给“招手”的动作乘幅度；给了 `cue`（`Cue.Poke / Pinch / Drag / Push / Twist`，位置用函数给，因为物件会动）约 15 秒出一只虚影手示范一次，之后每 11 秒一次；25 秒才播语音提示，之后每 20 秒一次。所以提示语写成邀请（“这句话，碰一下就会散开。”），不写操作说明。
 - **字幕**：一句旁白按 。！？； 自动拆成几屏，一屏一句；句号和分号不显示，问号叹号保留。字幕写书面形式，口播写念法（数字、英文念成汉字），两者不同时在 SCRIPT.md 第三栏写口播。
-- **手**：`Hands.I.left / right`（指尖、捏合、张开的手掌、手腕转角、手掌速度），手部追踪优先，手柄扳机当捏。
-- **可交互物**（`Core/Interactables.cs`）：`Grabbable` 捏起来跟手、松开触发 `onRelease`；`Touchable` 指尖碰到触发 `onTouch`；`Dial` 捏住转腕，`value` 0..1。
+- **手**：`Hands.I.left / right`（指尖和指尖速度 `tipVelocity`、捏合和捏住多久、握拳 `grip`、指着 `pointing`、张开的手掌、手腕转角、手掌速度，`Buzz()` 手柄震一下），手部追踪优先，手柄扳机当捏。`Hands.I.Simulate(...)` 是自动试玩用的模拟手。`Reach.Nearest / Nearness` 算手离一个点多近。
+- **可交互物**（`Core/Interactables.cs`）：
+  - `Hover.On(go)`：所有物件统一的“靠近反馈”——手靠近时自身亮起、可以略微迎向指尖、到达时一声轻响（手柄轻震）。只回应，不招呼。
+  - `Grabbable`：捏起来跟手、松开触发 `onRelease`；`throwable` 松手时带着手速滑出去再停（`onLand`，`leash` 限制最远）；另一只手在旁边捏住就能拉伸、扭转（`onTwoHands`）；`allowGrip` 握拳也能拿；`ReturnHome()`、`Fly()`。
+  - `Touchable`：指尖进入触发 `onTouch`，停住触发 `onLongPress`（`holdTime`），在里面划动每帧 `onStroke`（带指尖速度，适合拂、弹）。
+  - `Nudgeable.On(go)`：被指尖碰到会让开、再弹回。凡是“看着能碰、但不是推进课程那一步”的东西都挂上它，碰了有反应、不会出错。
+  - `Dial`：捏住转腕，`value` 0..1。
 - **画面**（`Core/Art.cs`，规范见 `ART.md`）：`Art.Tile` 字牌、`Art.Plate` 圆角底板、`Art.Label` 文字、`Art.Rule` 细光线、`Art.Stroke` 连线、`Art.Slab` 圆角块；颜色只用色板（`Art.Slate`、`Art.Paper`、`Art.Amber`、`Art.Azure`…），发光只给细的东西（`Art.Lit`）；动效 `Art.Arrive`、`Art.Leave`、`Art.Tween`、`Art.Breath`。`Burst.Spawn` 一小撮光尘，`Wobble` 被戳时弹一下。
 - **音效**：`L.Sfx("snap" | "pop" | "whoosh" | "error" | "done", pitch, volume)`，文件在 `Resources/SFX`（`tools/make_sfx.py` 合成）。
-- **背景**：远景三圈很淡的句子来自 `Course.BackdropLines`；中景星尘、天空由 WorldSetup 生成。
+- **背景**：远景三圈很淡的句子来自 `Course.BackdropLines`；中景星尘、天空由 WorldSetup 生成；背景音乐是 `Resources/Audio/ambient.wav`（自带一段 -18 LUFS 的无缝循环，想换就覆盖它，或用 `tools/make_ambient.py` 合成）。
 
 ### 课的调性（这套框架默认的）
 
@@ -70,7 +80,7 @@ public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英�
 1. 写 `WORLD.md` 课纲、`SCRIPT.md` 台词表。
 2. 写章节代码，`Course.cs` 排顺序。
 3. `python3 tools/world.py check`：台词表、代码、录音三方核对（key 重复、字幕不一致、缺录音）。
-4. `tools/autoplay.sh`：在打开的 Unity 编辑器里自动试玩整堂课（等手的地方自动跳过，3 倍速，静音），每句旁白截一张图到 `Builds/autoplay/`，最后给出 `report.json` 和控制台错误。**看截图**：字幕有没有压住要碰的东西、东西是不是在伸手范围、一屏是不是只有一处琥珀。
+4. `tools/autoplay.sh`：在打开的 Unity 编辑器里自动试玩整堂课（等手的地方用模拟手靠近、虚影手示范，再自动跳过；3 倍速，静音；有 cue 的等待多截 `_near`、`_ghost` 两张），每句旁白截一张图到 `Builds/autoplay/`，最后给出 `report.json` 和控制台错误。**看截图**：字幕有没有压住要碰的东西、东西是不是在伸手范围、一屏是不是只有一处琥珀。
 5. 配音：`python3 tools/world.py lines` 生成 `audio-src/lines.json` 和每章一份 Seed Audio 1.5 提示词（`audio-src/prompt_<章>.txt`）。每章一次生成整段（句间留两秒），第一章定下音色后，截一句做 `audio-src/voice_ref.wav`，后面每章都带它当参考音频，全程一个声音。生成会花积分，先问作者。
 6. 切分：`python3 tools/split_narration.py audio-src/ch<N>.wav <N>` 按停顿切成每句一个文件，用 whisper 核对念得对不对，并统一到 -16 LUFS（`tools/normalize_narration.py`）。
 7. `tools/deploy.sh`：编译 → 搭场景 → 打包 → 装进头显 → 启动。头显要开发者模式、USB 连上、`adb devices` 能看到；每次启动在头显里确认一下安全边界。

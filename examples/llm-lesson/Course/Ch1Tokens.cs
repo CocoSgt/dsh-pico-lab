@@ -41,6 +41,7 @@ namespace PicoWorld
             public Tile tile;
             public Wobble wob;
             public bool noPoke;
+            public Grabbable grab;   // every piece of type can be picked up for a look; it goes back to its place
             public Vector3 home;
             public Quaternion homeRot = Quaternion.identity;
         }
@@ -80,8 +81,12 @@ namespace PicoWorld
             var touch = sent.gameObject.AddComponent<Touchable>();
             touch.halfExtents = new Vector3(sw * 0.5f + 0.02f, 0.045f, 0.06f);
             touch.onTouch = (tc, p) => { if (!_touched) { _touched = true; _touchPoint = p; } };
-            StartCoroutine(BreathePlate(plate));
-            yield return L.WaitFor(() => _touched, "c1_hint", "用指尖碰一下这句话。");
+            // the card answers a hand before it arrives: it swells a little towards the fingertip
+            var lean = Hover.On(sent.gameObject);
+            lean.lean = 0.012f;
+            lean.range = 0.22f;
+            StartCoroutine(BreathePlate(plate, BuildSeams(sent), lean));
+            yield return L.WaitFor(() => _touched, "c1_hint", "这句话，碰一下就会散开。", 25f, Cue.Poke(() => sent.position));
             Destroy(touch);
 
             yield return Shatter(sent);
@@ -91,7 +96,8 @@ namespace PicoWorld
 
             // ---- merge: bring 明 to 月 ----
             yield return PrepareMerge();
-            yield return L.WaitFor(() => _mergeReady, "c1_hint2", "捏住“明”，把它拖到“月”旁边。");
+            yield return L.WaitFor(() => _mergeReady, "c1_hint2", "“明”和“月”总是挨在一起，可以把“明”带到“月”旁边试试。", 25f,
+                Cue.Drag(() => Root.TransformPoint(_lift), () => Root.TransformPoint(MergeSpot())));
             yield return Merge();
             yield return L.Say("c1_d", "如果“明月”在语料里足够常见，分词器就会把它合成一个词元。这种做法叫字节对编码。");
 
@@ -103,16 +109,55 @@ namespace PicoWorld
             yield return new WaitForSeconds(1.0f);
         }
 
-        /// <summary>Waiting to be touched: the card's hairline border breathes towards amber.</summary>
-        IEnumerator BreathePlate(Plate p)
+        /// <summary>
+        /// Hairlines where the line will come apart, one between every two tokens. Almost invisible at rest,
+        /// they breathe — the card looks as if it were already scored — and open as a fingertip comes close.
+        /// </summary>
+        Transform[] BuildSeams(Transform sent)
+        {
+            _sentence.ForceMeshUpdate();
+            var info = _sentence.textInfo;
+            _seamMat = Art.Flat(Art.Slate);
+            var seams = new List<Transform>();
+            int ci = 0;
+            for (int i = 0; i < Toks.Length - 1; i++)
+            {
+                int last = ci + Toks[i].text.Length - 1, next = last + 1;
+                ci += Toks[i].text.Length;
+                if (next >= info.characterCount) break;
+                float x = (info.characterInfo[last].topRight.x + info.characterInfo[next].bottomLeft.x) * 0.5f;
+                var at = sent.InverseTransformPoint(_sentence.transform.TransformPoint(new Vector3(x, 0, 0)));
+                at.z = -0.0025f;
+                seams.Add(Art.Prim(PrimitiveType.Cube, sent, at, new Vector3(0.0009f, 0.001f, 0.0006f), _seamMat).transform);
+            }
+            return seams.ToArray();
+        }
+
+        Material _seamMat;
+
+        /// <summary>
+        /// Waiting to be touched: the card's hairline border breathes towards amber, and the seams between the
+        /// tokens breathe with it. A hand coming near makes both plainer; so does a long wait.
+        /// </summary>
+        IEnumerator BreathePlate(Plate p, Transform[] seams, Hover hand)
         {
             yield return new WaitForSeconds(1.0f);
             float on = 0f;
             while (!_touched && p != null && p.gameObject.activeInHierarchy)
             {
                 on = Mathf.MoveTowards(on, 1f, Time.deltaTime * 2f);
-                float f = on * (0.3f + 0.55f * Art.Breath());
+                float near = hand != null ? hand.Value : 0f;
+                float f = on * Mathf.Max(near, 0.3f + 0.55f * Art.Breath());
                 p.Border(Color.Lerp(Art.Line, Art.Lit(Art.Amber), f), Mathf.Lerp(0.0009f, 0.0013f, f));
+                // seams: pigment only (no second amber) — from the card's own slate up to paper white
+                float s = on * Mathf.Clamp01((0.18f + 0.22f * Art.Breath(1.2f)) * (1f + L.Urge) + 0.6f * near);
+                _seamMat.SetColor("_BaseColor", Color.Lerp(Art.Slate, Art.Paper, s));
+                for (int i = 0; i < seams.Length; i++)
+                {
+                    var sc = seams[i].localScale;
+                    sc.y = Mathf.Lerp(0.012f, 0.034f, Mathf.Clamp01(s * 1.3f));
+                    seams[i].localScale = sc;
+                }
                 yield return null;
             }
         }
@@ -169,9 +214,23 @@ namespace PicoWorld
                 b.tr.localPosition = pos[i];
                 b.tr.localRotation = rot[i];
                 b.wob.SetHome(b.home);
+                MakePickable(b);
             }
             _row = new List<Blk>(_all);
             _pokeOn = true;
+        }
+
+        /// <summary>
+        /// Any piece of type can be pinched out of the row for a closer look; let go and it settles back into
+        /// its place (a token's place in the line is not yours to change). Its number, once shown, goes with it.
+        /// </summary>
+        void MakePickable(Blk b)
+        {
+            if (b.grab != null) return;
+            b.grab = b.tr.gameObject.AddComponent<Grabbable>();
+            b.grab.grabRadius = 0.04f;
+            b.grab.onGrab = g => { b.wob.enabled = false; L.Sfx("pop", 1.15f, 0.4f); };
+            b.grab.onRelease = g => { if (!b.noPoke) b.wob.enabled = true; };
         }
 
         IEnumerator PokeLoop()
@@ -196,6 +255,13 @@ namespace PicoWorld
 
         // ---------------- merge ----------------
 
+        Hover _mHover;
+        Plate _preview;
+        float _beckonFrom;
+
+        /// <summary>Where 明 ends up when it joins 月: right beside it, on its left.</summary>
+        Vector3 MergeSpot() => _y.home + _y.homeRot * new Vector3(-(_m.w + _y.w) * 0.5f, 0, 0);
+
         float GapMY() => Vector3.Distance(_m.tr.position, _y.tr.position) - (_m.w + _y.w) * 0.5f;
 
         IEnumerator PrepareMerge()
@@ -205,6 +271,8 @@ namespace PicoWorld
             _m.noPoke = _y.noPoke = true;
             _m.wob.enabled = false;
             _y.wob.enabled = false;
+            if (_m.grab != null) { _m.grab.Drop(); _m.grab.enabled = false; }
+            if (_y.grab != null) { _y.grab.Drop(); _y.grab.enabled = false; }
 
             // 明 lifts out of the row, up and to the left, leaving a gap beside 月
             _lift = _m.home + _m.homeRot * new Vector3(-0.05f, 0.075f, -0.03f);
@@ -218,8 +286,21 @@ namespace PicoWorld
                 _y.tr.localPosition = Vector3.Lerp(yFrom, _y.home, e);
             });
 
-            _mGrab = _m.tr.gameObject.AddComponent<Grabbable>();
+            // 明 keeps the Grabbable it already has, now with the merge's own rules
+            _mGrab = _m.grab != null ? _m.grab : _m.tr.gameObject.AddComponent<Grabbable>();
+            _m.grab = null;
+            _mGrab.enabled = true;
             _mGrab.grabRadius = 0.055f;
+            _mHover = Hover.On(_m.tr.gameObject);
+            _mHover.lean = 0.012f;
+            _mHover.muted = false;
+            // the outline of what the two would make: nothing but a hairline, and only while a hand is about
+            var spot = MergeSpot();
+            _preview = Art.Plate(Root, (spot + _y.home) * 0.5f + _y.homeRot * new Vector3(0, 0, -BlockD * 0.5f - 0.003f),
+                _m.w + _y.w + 0.008f, BlockH + 0.01f, 0.009f, Art.A(Art.Paper, 0f), Art.A(Art.Paper, 0f));
+            _preview.transform.localRotation = _y.homeRot;
+            _preview.Border(Art.A(Art.Paper, 0f), 0.0011f);
+            _beckonFrom = Time.time - 2.2f;
             _mGrab.onGrab = g => L.Sfx("pop");
             _mGrab.onRelease = g =>
             {
@@ -238,8 +319,17 @@ namespace PicoWorld
             while (!_mergeReady && !_merging)
             {
                 bool held = _mGrab != null && _mGrab.Held;
-                if (!held && !_flyingBack) _m.tr.localPosition = _lift;
+                // Waiting, 明 says what it wants by doing a little of it: every few seconds it leans towards the
+                // place beside 月 and comes back (further, the longer the wait).
+                float cycle = Mathf.Repeat(Time.time - _beckonFrom, 3.4f);
+                float lean = cycle < 1.1f ? Mathf.Pow(Mathf.Sin(cycle / 1.1f * Mathf.PI), 2f) : 0f;
+                var toward = MergeSpot() - _lift;
+                if (!held && !_flyingBack)
+                    _m.tr.localPosition = _lift + toward.normalized * Mathf.Min(toward.magnitude * 0.5f, 0.02f * (1f + L.Urge) * lean);
                 float near = held ? Mathf.Clamp01(1f - GapMY() / 0.12f) : 0f;
+                // the merged outline: faint when a hand is near 明, plainer as 明 is carried towards 月
+                float hint = held ? 0.35f + 0.65f * near : (_mHover != null ? _mHover.Value : 0f) * 0.45f + 0.12f * lean * L.Urge;
+                if (_preview != null) _preview.Border(Art.A(Art.Paper, Mathf.Clamp01(hint) * 0.7f), 0.0011f);
                 _m.tile.Rule(Art.Amber, held ? 0f : 0.45f + 0.55f * Art.Breath());
                 _y.tile.Focus(Art.Amber, near);
                 yield return null;
@@ -264,6 +354,9 @@ namespace PicoWorld
             _merging = true;   // ends MergeLoop even when the wait was skipped
             if (_mGrab != null) Destroy(_mGrab);
             _mGrab = null;
+            if (_mHover != null) _mHover.muted = true;
+            if (_preview != null) Destroy(_preview.gameObject);
+            _preview = null;
             yield return null;   // let the Grabbable go before we drive the block ourselves
             _m.tile.Focus(Art.Amber, 1f);   // also repaints the body, undoing the Grabbable's hover glow
             _y.tile.Focus(Art.Amber, 1f);
@@ -318,6 +411,8 @@ namespace PicoWorld
             StartCoroutine(Tween(0.5f, k => _note.alpha = 0.75f * k));
 
             _pokeOn = false;
+            if (_mm.grab != null) { _mm.grab.Drop(); _mm.grab.enabled = false; }
+            if (_mHover != null) { _mHover.muted = false; _mHover.lean = 0f; }
             var c = _mm.tr.localPosition;
             var r = _mm.tr.localRotation;
             float half = (_m.w + _y.w) * 0.25f;
@@ -390,6 +485,7 @@ namespace PicoWorld
             foreach (var b in blks)
             {
                 b.wob.enabled = false;
+                if (b.grab != null) { b.grab.Drop(); b.grab.enabled = false; }   // nothing is held while the row re-sets
                 fromP.Add(b.tr.localPosition);
                 fromR.Add(b.tr.localRotation);
             }
@@ -409,6 +505,8 @@ namespace PicoWorld
                 b.homeRot = rot[i];
                 b.wob.SetHome(b.home);
                 b.wob.enabled = true;
+                if (b.grab == null) MakePickable(b);
+                b.grab.enabled = true;
             }
             _row = blks;
             _pokeOn = true;

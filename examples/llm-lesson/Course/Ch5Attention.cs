@@ -47,6 +47,26 @@ namespace PicoWorld
         bool _pinched;
         bool _headsRunning;
 
+        // interaction polish: 她 grows a small tab and the first stubs of its sight lines; held, it can be
+        // drawn aside and its lines follow; a finger across a line brightens it; a long press on any other
+        // word shows, faintly, what that word is looking at
+        readonly List<Fan> _fans = new();
+        Grabbable _sheGrab;
+        Vector3 _sheHome, _sheLast;
+        bool _peeking;
+        readonly Vector3[] _tips = new Vector3[2];
+
+        // illustrative attention of the other tokens (each row sums to 1)
+        static readonly Dictionary<int, Dictionary<int, float>> Others = new()
+        {
+            { 0, new() { { 3, 0.40f }, { 2, 0.25f }, { 4, 0.20f }, { 1, 0.15f } } },
+            { 2, new() { { 3, 0.35f }, { 9, 0.30f }, { 8, 0.20f }, { 1, 0.15f } } },
+            { 3, new() { { 0, 0.30f }, { 4, 0.30f }, { 2, 0.30f }, { 1, 0.10f } } },
+            { 4, new() { { 3, 0.40f }, { 0, 0.25f }, { 7, 0.25f }, { 2, 0.10f } } },
+            { 8, new() { { 7, 0.40f }, { 9, 0.35f }, { 6, 0.15f }, { 2, 0.10f } } },
+            { 9, new() { { 8, 0.40f }, { 2, 0.35f }, { 7, 0.25f } } },
+        };
+
         public override IEnumerator Play()
         {
             Build();
@@ -66,9 +86,13 @@ namespace PicoWorld
                 touchables.Add(t);
             }
             var breathe = StartCoroutine(BreatheUnderline());
-            yield return L.WaitFor(() => _answer >= 0, "c5_hint", "你觉得“她”指的是谁？用手指点一下。");
+            StartCoroutine(BreatheNames());
+            // the ghost hand (if the wait drags on) points at the row between the two names: how, not who
+            yield return L.WaitFor(() => _answer >= 0, "c5_hint", "你觉得“她”指的是谁？", 25f,
+                Cue.Poke(() => (_blocks[0].position + _blocks[XiaoHong].position) * 0.5f + Root.TransformVector(new Vector3(0, 0.04f, -0.02f))));
             if (_answer < 0) _answer = XiaoHong;   // autopilot gave up waiting
             foreach (var t in touchables) Destroy(t);
+            AddPeeks();
 
             bool right = _answer == XiaoHong;
             if (right)
@@ -96,7 +120,21 @@ namespace PicoWorld
             yield return L.Say("c5_c", "模型也这么做。每个词元都会给句子里其他所有词元打一个分，分数高的，信息就多拿一点。这叫注意力。");
 
             // ---- pinch 她 and see where it looks
-            yield return L.WaitFor(PinchedShe, "c5_hint2", "捏住“她”，看它在看谁。");
+            // 她 grows a tab to take hold of, and the first few millimetres of its sight lines show above it
+            var tab = Art.Slab(_blocks[She], new Vector3(0, BlockH * 0.5f + 0.0035f, 0), 0.02f, 0.008f, 0.009f, Art.Tinted(Art.Amber, 0.85f)).transform;
+            tab.localScale = Vector3.zero;
+            StartCoroutine(Art.Tween(0.4f, k => tab.localScale = Vector3.one * Art.EaseOut(k)));
+            _sheHome = _sheLast = _blocks[She].localPosition;
+            _sheGrab = _blocks[She].gameObject.AddComponent<Grabbable>();
+            _sheGrab.grabRadius = 0.055f;
+            _sheGrab.onGrab = _ => _pinched = true;
+            var fan = new Fan(this, Main, Art.Amber, 1f);
+            _fans.Add(fan);
+            StartCoroutine(TeaseLoop(fan, tab));
+
+            yield return L.WaitFor(PinchedShe, "c5_hint2", "“她”在看谁？捏住它，就看得见。", 25f,
+                Cue.Pinch(() => _blocks[She].position + Root.TransformVector(new Vector3(0, BlockH * 0.5f, 0))));
+            _pinched = true;   // ends the teasing also when the wait was given up
             StopCoroutine(breathe);
             _tiles[She].Focus(Art.Amber, 1f);
             L.Sfx("pop", 1.1f);
@@ -109,8 +147,7 @@ namespace PicoWorld
 
             // the tiles themselves carry the weights too: the less 她 looks at one, the further it recedes
             Emphasise(Main, 0.42f);
-            var fan = new Fan(this, Main, Art.Amber, 1f);
-            yield return fan.Grow(1.4f, true);
+            yield return fan.Grow(1.4f, true, fan.Progress);
             L.Sfx("done", 1.2f, 0.5f);
 
             yield return L.Say("c5_d", "线越粗，权重越大。在这个示意里，“她”把大部分注意力给了“小红”和“忘了带”。");
@@ -231,6 +268,109 @@ namespace PicoWorld
             }
         }
 
+        void LateUpdate()
+        {
+            if (_blocks[She] == null) return;
+            // 她 can be drawn aside while held, but only a little: it is still a word of this sentence
+            if (_sheGrab != null && _sheGrab.Held)
+            {
+                var d = _blocks[She].localPosition - _sheHome;
+                if (d.magnitude > 0.07f) _blocks[She].localPosition = _sheHome + d.normalized * 0.07f;
+            }
+            // the lines are 她's own: wherever the tile goes, they go
+            var now = _blocks[She].localPosition;
+            if ((now - _sheLast).sqrMagnitude > 1e-10f)
+            {
+                _sheLast = now;
+                foreach (var f in _fans) f.Redraw();
+            }
+            // a fingertip drawn across a line brightens it (and its weight under the word)
+            int n = 0;
+            if (Hands.I != null)
+                foreach (var h in Hands.I.Both)
+                    if (h.tracked && n < _tips.Length) _tips[n++] = Root.InverseTransformPoint(h.indexTip);
+            foreach (var f in _fans) f.Touch(_tips, n, Time.deltaTime);
+        }
+
+        /// <summary>The two names are where the answer lies; both breathe alike, very slightly, and say no more.</summary>
+        IEnumerator BreatheNames()
+        {
+            while (_answer < 0)
+            {
+                float a = 0.1f + 0.1f * Art.Breath(1.2f) + 0.1f * L.Urge;
+                _tiles[0].Tint(Art.Mist, a);
+                _tiles[XiaoHong].Tint(Art.Mist, a);
+                yield return null;
+            }
+            _tiles[0].Tint(Art.Mist, 0f);
+            if (_answer != XiaoHong) _tiles[XiaoHong].Tint(Art.Mist, 0f);
+        }
+
+        /// <summary>
+        /// While 她 waits to be pinched: short stubs of its sight lines stand above the tile and reach a little
+        /// further when a hand comes near (or when the wait drags on); the tab swells towards the fingers.
+        /// </summary>
+        IEnumerator TeaseLoop(Fan fan, Transform tab)
+        {
+            float near = 0;
+            while (!_pinched)
+            {
+                float want = Reach.Nearness(_blocks[She].position, 0.04f, 0.2f);
+                near = Mathf.Lerp(near, want, 1f - Mathf.Exp(-Time.deltaTime * 8f));
+                float reach = (0.06f + 0.08f * near + 0.03f * L.Urge) * (0.85f + 0.15f * Art.Breath());
+                fan.Tease(reach, Mathf.Clamp01(0.3f + 0.45f * near + 0.2f * L.Urge));
+                if (tab != null) tab.localScale = Vector3.one * (1f + 0.3f * near + 0.12f * L.Urge * Art.Breath());
+                yield return null;
+            }
+            if (tab != null) tab.localScale = Vector3.one;
+        }
+
+        /// <summary>Every word has attention of its own: a long press on one shows, faintly, what it looks at.</summary>
+        void AddPeeks()
+        {
+            for (int i = 0; i < Tokens.Length; i++)
+            {
+                if (i == She) continue;
+                var t = _blocks[i].gameObject.AddComponent<Touchable>();
+                t.halfExtents = new Vector3(Width(i) * 0.5f + 0.004f, 0.026f, 0.03f);
+                int idx = i;
+                t.onLongPress = (touch, _) => StartCoroutine(Peek(idx, touch));
+            }
+        }
+
+        IEnumerator Peek(int idx, Touchable touch)
+        {
+            if (_peeking) yield break;
+            _peeking = true;
+            var fan = new Fan(this, WeightsOf(idx), Art.Azure, 0.55f, idx) { gain = 0.6f };
+            _fans.Add(fan);
+            L.Sfx("pop", 1.3f, 0.35f);
+            yield return fan.Grow(0.35f, false);
+            while (touch != null && touch.Pressed) yield return null;
+            yield return fan.Fade(0.3f);
+            _fans.Remove(fan);
+            fan.Dispose();
+            _peeking = false;
+        }
+
+        static Dictionary<int, float> WeightsOf(int idx)
+        {
+            if (Others.TryGetValue(idx, out var known)) return known;
+            // function words and punctuation mostly look at their neighbours
+            var w = new Dictionary<int, float>();
+            float sum = 0;
+            for (int j = Mathf.Max(0, idx - 2); j <= Mathf.Min(Tokens.Length - 1, idx + 2); j++)
+            {
+                if (j == idx) continue;
+                float v = Mathf.Abs(j - idx) == 1 ? 0.35f : 0.15f;
+                w[j] = v;
+                sum += v;
+            }
+            var keys = new List<int>(w.Keys);
+            foreach (int k in keys) w[k] /= sum;
+            return w;
+        }
+
         static IEnumerator Later(float delay, System.Action a)
         {
             yield return new WaitForSeconds(delay);
@@ -262,10 +402,13 @@ namespace PicoWorld
             {
                 var p = Vector3.Lerp(from, to, Art.EaseOut(t));
                 b.localPosition = p;
+                _sheHome = p;
                 if (wob != null) wob.SetHome(p);
                 yield return null;
             }
-            b.localPosition = to;
+            // (a hand may already be holding it: then only its home moves up, the tile stays with the hand)
+            if (_sheGrab == null || !_sheGrab.Held) b.localPosition = to;
+            _sheHome = to;
             if (wob != null) wob.SetHome(to);
         }
 
@@ -304,7 +447,11 @@ namespace PicoWorld
         IEnumerator HeadsLoop(Legend[] legend)
         {
             var fans = new Fan[3];
-            for (int h = 0; h < 3; h++) fans[h] = new Fan(this, HeadW[h], HeadCols[h], 0.7f + 0.2f * h);
+            for (int h = 0; h < 3; h++)
+            {
+                fans[h] = new Fan(this, HeadW[h], HeadCols[h], 0.7f + 0.2f * h);
+                _fans.Add(fans[h]);
+            }
 
             int cur = 0;
             while (_headsRunning)
@@ -331,7 +478,11 @@ namespace PicoWorld
 
         // ---------------------------------------------------------------- attention fan
 
-        /// <summary>Curves from 她 to the tokens it attends to; width and brightness follow the weight.</summary>
+        /// <summary>
+        /// Curves from one token (她 unless told otherwise) to the tokens it attends to; width and brightness
+        /// follow the weight. A fan can be teased (only the first stretch of each line), grown, redrawn when
+        /// its source tile moves, brightened line by line under a fingertip, and faded.
+        /// </summary>
         class Fan
         {
             const int Seg = 28;
@@ -340,17 +491,26 @@ namespace PicoWorld
             readonly List<float> _w = new();
             readonly List<LineRenderer> _lines = new();
             readonly List<TextMeshPro> _pct = new();
+            readonly List<float> _hot = new();
             readonly Color _col;
             readonly float _lift;
-            float _alpha = 1f;
+            readonly int _src;
+            float _alpha = 1f, _progress;
+            bool _steady;
+            /// <summary>Overall brightness (a peek at another word's attention is drawn fainter).</summary>
+            public float gain = 1f;
+            public float Progress => _progress;
 
-            public Fan(Ch5Attention c, Dictionary<int, float> weights, Color col, float lift)
+            public Fan(Ch5Attention c, Dictionary<int, float> weights, Color col, float lift, int src = She)
             {
                 _c = c;
                 _col = col;
                 _lift = lift;
+                _src = src;
                 foreach (var kv in weights) { _targets.Add(kv.Key); _w.Add(kv.Value); }
             }
+
+            bool Visible => _lines.Count > 0 && _lines[0] != null && _lines[0].gameObject.activeSelf;
 
             Vector3 Top(int i)
             {
@@ -360,7 +520,7 @@ namespace PicoWorld
 
             Vector3 Curve(int i, float t)
             {
-                var p0 = Top(She);
+                var p0 = Top(_src);
                 var p2 = Top(_targets[i]);
                 var mid = (p0 + p2) * 0.5f;
                 float chord = Vector3.Distance(p0, p2);
@@ -369,16 +529,20 @@ namespace PicoWorld
                 return u * u * p0 + 2 * u * t * ctrl + t * t * p2;
             }
 
+            float Width(int i) => 0.001f + 0.011f * _w[i];
+            float PctRest(int i) => Mathf.Clamp01(0.45f + 0.55f * Mathf.Sqrt(_w[i] / 0.42f));
+
             void Ensure(bool withPercent)
             {
                 if (_lines.Count > 0) return;
                 for (int i = 0; i < _targets.Count; i++)
                 {
-                    var lr = Art.Stroke(_c.Root, 0.001f + 0.011f * _w[i], Art.Lit(_col), true);
+                    var lr = Art.Stroke(_c.Root, Width(i), Art.Lit(_col), true);
                     lr.name = "Attn → " + Tokens[_targets[i]];
                     lr.sharedMaterial = _c._lineMat;
                     lr.positionCount = 0;
                     _lines.Add(lr);
+                    _hot.Add(0f);
 
                     if (withPercent)
                     {
@@ -398,7 +562,7 @@ namespace PicoWorld
             {
                 float k = Mathf.Sqrt(_w[i] / 0.42f);
                 var c = Art.Lit(_col);
-                return new Color(c.r, c.g, c.b, Mathf.Clamp01(0.3f + 0.7f * k) * a);
+                return new Color(c.r, c.g, c.b, Mathf.Clamp01((0.3f + 0.7f * k) * gain + 0.6f * _hot[i]) * a);
             }
 
             void Draw(int i, float progress)
@@ -407,29 +571,73 @@ namespace PicoWorld
                 int n = Mathf.Max(2, Mathf.CeilToInt(Seg * progress) + 1);
                 lr.positionCount = n;
                 for (int j = 0; j < n; j++) lr.SetPosition(j, Curve(i, progress * j / (n - 1)));
+                lr.widthMultiplier = Width(i) * (1f + 0.5f * _hot[i]);
                 lr.startColor = lr.endColor = ColFor(i, _alpha);
             }
 
-            public IEnumerator Grow(float dur, bool withPercent)
+            /// <summary>Only the first stretch of every line, faint: the lines are there, waiting to be drawn out.</summary>
+            public void Tease(float progress, float alpha)
+            {
+                Ensure(true);
+                _steady = false;
+                _alpha = alpha;
+                _progress = Mathf.Clamp(progress, 0.01f, 1f);
+                for (int i = 0; i < _lines.Count; i++)
+                {
+                    if (!_lines[i].gameObject.activeSelf) _lines[i].gameObject.SetActive(true);
+                    Draw(i, _progress);
+                }
+            }
+
+            public IEnumerator Grow(float dur, bool withPercent, float from = 0f)
             {
                 Ensure(withPercent);
+                _steady = false;
                 _alpha = 1f;
                 foreach (var lr in _lines) lr.gameObject.SetActive(true);
                 for (float t = 0; t < 1; t += Time.deltaTime / dur)
                 {
                     float e = WorldKit.EaseInOut(t);
-                    for (int i = 0; i < _lines.Count; i++) Draw(i, Mathf.Max(0.01f, e));
+                    _progress = Mathf.Max(0.01f, Mathf.Lerp(from, 1f, e));
+                    for (int i = 0; i < _lines.Count; i++) Draw(i, _progress);
                     for (int i = 0; i < _pct.Count; i++)
-                        _pct[i].alpha = Mathf.Clamp01(e * 2f - 1f) * Mathf.Clamp01(0.45f + 0.55f * Mathf.Sqrt(_w[i] / 0.42f));
+                        _pct[i].alpha = Mathf.Clamp01(e * 2f - 1f) * PctRest(i);
                     yield return null;
                 }
+                _progress = 1f;
                 for (int i = 0; i < _lines.Count; i++) Draw(i, 1f);
-                for (int i = 0; i < _pct.Count; i++)
-                    _pct[i].alpha = Mathf.Clamp01(0.45f + 0.55f * Mathf.Sqrt(_w[i] / 0.42f));
+                for (int i = 0; i < _pct.Count; i++) _pct[i].alpha = PctRest(i);
+                _steady = true;
+            }
+
+            /// <summary>The source tile moved: lay the lines out again from where it is now.</summary>
+            public void Redraw()
+            {
+                if (!Visible) return;
+                for (int i = 0; i < _lines.Count; i++) Draw(i, Mathf.Max(0.01f, _progress));
+            }
+
+            /// <summary>Fingertips (chapter-local). A line with a fingertip on it brightens and thickens, and its weight shows in full.</summary>
+            public void Touch(Vector3[] tips, int count, float dt)
+            {
+                if (!_steady || !Visible) return;
+                for (int i = 0; i < _lines.Count; i++)
+                {
+                    bool hit = false;
+                    for (int h = 0; h < count && !hit; h++)
+                        for (int j = 2; j <= Seg - 2 && !hit; j += 3)
+                            hit = (Curve(i, j / (float)Seg) - tips[h]).sqrMagnitude < 0.017f * 0.017f;
+                    float was = _hot[i];
+                    _hot[i] = Mathf.MoveTowards(was, hit ? 1f : 0f, dt * (hit ? 8f : 1.6f));
+                    if (Mathf.Approximately(was, _hot[i])) continue;
+                    Draw(i, 1f);
+                    if (i < _pct.Count) _pct[i].alpha = Mathf.Max(PctRest(i), _hot[i]);
+                }
             }
 
             public IEnumerator Fade(float dur)
             {
+                _steady = false;
                 var pct0 = new float[_pct.Count];
                 for (int i = 0; i < _pct.Count; i++) pct0[i] = _pct[i].alpha;
                 for (float t = 0; t < 1; t += Time.deltaTime / dur)
@@ -440,8 +648,18 @@ namespace PicoWorld
                     yield return null;
                 }
                 _alpha = 0;
+                for (int i = 0; i < _hot.Count; i++) _hot[i] = 0f;
                 foreach (var lr in _lines) lr.gameObject.SetActive(false);
                 foreach (var p in _pct) p.alpha = 0;
+            }
+
+            public void Dispose()
+            {
+                foreach (var lr in _lines) if (lr != null) UnityEngine.Object.Destroy(lr.gameObject);
+                foreach (var p in _pct) if (p != null) UnityEngine.Object.Destroy(p.gameObject);
+                _lines.Clear();
+                _pct.Clear();
+                _hot.Clear();
             }
         }
     }

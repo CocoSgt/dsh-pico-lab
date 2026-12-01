@@ -6,7 +6,7 @@ The course's line table and its checks. SCRIPT.md is the source of truth for eve
   python3 tools/world.py check            SCRIPT.md vs the chapter code vs the narration clips (exit 1 on problems)
   python3 tools/world.py status           one JSON summary (chapters, lines, which have audio)
 
-SCRIPT.md line format (one per line, under a "## ch<N> 标题 · English" heading):
+SCRIPT.md line format (one per line, under a "## ch<N> 标题 · English" heading, or "## intro" for an opening prelude):
   - `c1_a` 讲 | 字幕（书面） | 口播（只在和字幕不同时写，如数字、英文要念成汉字）
 Kinds: 讲 statement, 示 action hint (played only when the hand is late), 续 follow-up after the action.
 
@@ -27,7 +27,7 @@ DEFAULT_VOICE = ("同一位约40岁的男性解说员。温润清亮的中音，
                  "不要气声，不要沙哑，不要颗粒感和气泡音。气质沉稳亲切，讲述从容，语速适中，句内连贯不拖字，每一句之间留约两秒的停顿。"
                  "像纪录片解说，不是播音腔，不是上课，也不是广告")
 LINE = re.compile(r"^-\s*`([A-Za-z0-9_]+)`\s*(讲|示|续)\s*\|\s*([^|]+?)\s*(?:\|\s*(.+?)\s*)?$")
-HEAD = re.compile(r"^##\s*ch(\d+)\s*(.*)$", re.I)
+HEAD = re.compile(r"^##\s*(?:ch(\d+)|(intro))\b\s*(.*)$", re.I)
 SAY = re.compile(r'(?:Say|SayAsync)\(\s*"([A-Za-z0-9_]+)"\s*,\s*"((?:[^"\\]|\\.)*)"')
 WAIT = re.compile(r'WaitFor\([^;]*?,\s*"([A-Za-z0-9_]+)"\s*,\s*"((?:[^"\\]|\\.)*)"', re.S)
 AUDIO_EXT = (".wav", ".mp3", ".ogg", ".aif", ".aiff")
@@ -42,7 +42,7 @@ def parse_script():
     for n, raw in enumerate(SCRIPT.read_text(encoding="utf-8").splitlines(), 1):
         h = HEAD.match(raw.strip())
         if h:
-            cur = {"chapter": int(h.group(1)), "title": h.group(2).strip(), "lines": []}
+            cur = {"chapter": int(h.group(1)) if h.group(1) else "intro", "title": h.group(3).strip(), "lines": []}
             chapters.append(cur)
             continue
         m = LINE.match(raw.strip())

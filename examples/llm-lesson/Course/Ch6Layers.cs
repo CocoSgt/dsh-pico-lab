@@ -34,6 +34,10 @@ namespace PicoWorld
             public float flash, alpha, maxAlpha = 1f;
             public float depth = 1f, lab = 1f, subK = 1f;
             public bool crossed;
+            public Vector3 home;        // where the sheet stands; `pull` is laid on top while a hand draws it out
+            public Vector3 pull;
+            public float look;          // 0..1: being held out for a look — its caption comes up to full ink
+            public bool looked;         // the caption has been restyled and must be put back
         }
 
         Transform _stack, _track, _deepRoot;
@@ -52,6 +56,22 @@ namespace PicoWorld
         bool _moving, _armed, _running = true;
         float _hover, _pulse;
 
+        // the face the palm meets: a hairline card just in front of the vectors
+        Plate _face;
+        // beckoning while it waits: every few seconds the stack leans into the first sheet and comes back
+        float _beckClock, _lean, _yield;
+        // a push is read over a short window, so its strength is the peak of the motion, not its first frame
+        float _pushWindow, _pushPeak;
+        // a fingertip on one bar: it gives way, and its number shows
+        readonly float[,] _pokeZ = new float[Tokens.Length, Dims];
+        int _pokeC = -1, _pokeD = -1;
+        float _pokeShow;
+        Chip _value;
+        // a sheet pinched and drawn out for a look
+        Pane _held;
+        Hands.Hand _heldBy;
+        Vector3 _heldFrom;
+
         public override IEnumerator Play()
         {
             _home = new Vector3(0, -0.09f, L.reach);
@@ -69,8 +89,12 @@ namespace PicoWorld
             yield return L.Say("c6_a", "注意力之后，每个词元再各自经过一个前馈网络，把收集到的信息消化一遍。这算一层。");
 
             _armed = true;
-            yield return L.WaitFor(() => _crossed >= LayerCount && !_moving, "c6_hint", "张开手掌，把这串向量往前推。");
+            yield return L.WaitFor(() => _crossed >= LayerCount && !_moving, "c6_hint", "把手掌贴上去，往前送一送。",
+                cue: Cue.Push(() => _stack.position - Root.forward * 0.11f, () => _stack.position + Root.forward * 0.03f));
             _armed = false;
+            _pushWindow = 0;
+            while (_moving) yield return null;   // a push that was under way when the wait ended finishes first
+            _stack.localPosition = _home;
             L.Sfx("done");
 
             StartCoroutine(ShowDeeperLayers());
@@ -123,6 +147,16 @@ namespace PicoWorld
             _cueR.enabled = false;
 
             _counter = Art.Chip("经过 0 / " + LayerCount + " 层", _stack, new Vector3(0, half + 0.03f, -0.004f), Art.ReachBody, Art.Mist);
+
+            // The face of the stack: a flat hairline card towards the viewer — the shape a palm is put against.
+            // Border only (no fill at rest, so it adds no transparent layer over the sheets behind).
+            _face = Art.Plate(_stack, new Vector3(0, -0.006f, -0.011f), ColPitch * (Tokens.Length - 1) + 0.075f, half * 2f + 0.05f, 0.008f,
+                Art.A(Art.Line, 0f), Art.A(Art.Line, 0.35f));
+            _face.GetComponent<Renderer>().sharedMaterial.SetFloat("_ZWrite", 0);
+
+            // the number behind a bar, shown while a fingertip rests on it
+            _value = Art.Chip("+0.00", _stack, new Vector3(0, 0, -0.016f), Art.ReachBody, Art.Paper);
+            _value.SetAlpha(0);
         }
 
         Pane BuildPane(Transform parent, Vector3 local, string label, bool detailed, bool withGlass)
@@ -131,6 +165,7 @@ namespace PicoWorld
             p.t = new GameObject(label ?? "Layer").transform;
             p.t.SetParent(parent, false);
             p.t.localPosition = local;
+            p.home = local;
 
             if (withGlass)
             {
@@ -165,10 +200,24 @@ namespace PicoWorld
             while (_running)
             {
                 float dt = Time.deltaTime, k = 1f - Mathf.Exp(-dt * 7f);
-                bool near = HandNear(out bool push);
+                bool near = HandNear(out bool push, out float speed);
                 _hover = Mathf.MoveTowards(_hover, near ? 1f : 0f, dt * 5f);
                 _pulse = Mathf.MoveTowards(_pulse, 0f, dt * 2.5f);
-                if (push) StartCoroutine(Push());
+                // the harder the push, the more sheets it carries the vectors through: the peak forward speed
+                // of the palm over the first moment of the push decides (a gentle push one, an ordinary one
+                // three, a shove six)
+                if (_pushWindow > 0f)
+                {
+                    _pushPeak = Mathf.Max(_pushPeak, speed);
+                    _pushWindow -= Time.unscaledDeltaTime;
+                    if (_pushWindow <= 0f && _armed && !_moving && _crossed < LayerCount)
+                        StartCoroutine(Push(LayersFor(_pushPeak)));
+                }
+                else if (push) { _pushWindow = 0.14f; _pushPeak = speed; }
+
+                Beckon(dt);
+                PokeBars(dt);
+                PullPane(dt);
 
                 LayoutBars(k);
                 // pigment only: a hand nearby brings the bars to full colour; crossing a layer runs a line of light down the axes
@@ -179,6 +228,9 @@ namespace PicoWorld
                 bool waiting = _armed && !_moving && _crossed < LayerCount;
                 if (_cueR.enabled != waiting) _cueR.enabled = waiting;
                 if (waiting) _cue.SetColor("_BaseColor", Color.Lerp(Art.Tinted(Art.Amber), Art.Lit(Art.Amber), 0.3f + 0.7f * Art.Breath()));
+                // the face answers an open palm: its hairline comes up and a breath of fill appears under the hand
+                _face.Border(Art.A(Color.Lerp(Art.Line, Art.Paper, 0.5f * _hover), Mathf.Lerp(0.35f, 0.8f, _hover) * (_moving ? 0.4f : 1f)));
+                _face.Fill(Art.A(Art.Line, 0.05f * _hover));
 
                 for (int i = 0; i < _panes.Count; i++)
                 {
@@ -191,6 +243,12 @@ namespace PicoWorld
                     p.lab = Mathf.MoveTowards(p.lab, lab, dt * 2.5f);
                     p.subK = Mathf.MoveTowards(p.subK, sub, dt * 2.5f);
                     p.flash = Mathf.MoveTowards(p.flash, 0, dt * 1.6f);
+                    // a palm at the stack: the next three sheets light a little, one after another, ahead of it
+                    if (waiting && !p.crossed && rank >= 0 && rank < 3 && _hover > 0.01f)
+                        p.flash = Mathf.Max(p.flash, _hover * 0.32f * (0.5f + 0.5f * Mathf.Sin(Time.time * 4f - rank * 1.1f)));
+                    p.look = Mathf.MoveTowards(p.look, p == _held ? 1f : 0f, dt * 5f);
+                    if (p != _held) p.pull = Vector3.Lerp(p.pull, Vector3.zero, 1f - Mathf.Exp(-dt * 10f));
+                    p.t.localPosition = p.home + p.pull;
                     ApplyPane(p);
                 }
                 foreach (var p in _deep) { p.flash = Mathf.MoveTowards(p.flash, 0, dt * 1.2f); ApplyPane(p); }
@@ -208,6 +266,7 @@ namespace PicoWorld
                     tr.localScale = new Vector3(Mathf.Max(0.0012f, Mathf.Abs(v)), BarThick, BarDepth);
                     var lp = tr.localPosition;
                     lp.x = _colX[c] + v * 0.5f;
+                    lp.z = _pokeZ[c, d];
                     tr.localPosition = lp;
                     var want = v >= 0f ? _pos : _neg;
                     if (_barR[c, d].sharedMaterial != want) _barR[c, d].sharedMaterial = want;
@@ -238,13 +297,151 @@ namespace PicoWorld
             var ink = Color.Lerp(Art.Line, Art.Lit(Art.Azure), p.flash);
             ink.a = Mathf.Lerp(0.85f, 1f, p.flash) * a;
             p.ink.SetColor("_BaseColor", ink);
-            if (p.label != null) p.label.alpha = own * p.lab;
-            if (p.sub != null) p.sub.alpha = own * p.subK;
+            if (p.label != null) p.label.alpha = own * Mathf.Max(p.lab, p.look);
+            if (p.sub != null)
+            {
+                // held out for a look: what a layer is made of comes up to full ink and a size that reads easily
+                p.sub.alpha = own * Mathf.Max(p.subK, p.look);
+                if (p.look > 0.001f || p.looked)
+                {
+                    p.looked = p.look > 0.001f;
+                    p.sub.color = Art.A(Color.Lerp(Art.Mist, Art.Paper, p.look), p.sub.color.a);
+                    p.sub.transform.localScale = Vector3.one * (1f + 0.5f * p.look);
+                }
+            }
         }
 
-        bool HandNear(out bool push)
+        // ---------------- beckoning, and the things that answer a curious hand ----------------
+
+        /// <summary>
+        /// While it waits for the palm the stack shows the move itself: every few seconds it leans into the
+        /// first sheet, which lets a little light through, and comes back. Larger when the wait drags on.
+        /// A palm coming up to it is answered at once: the stack gives a few millimetres, as if already pushed.
+        /// </summary>
+        void Beckon(float dt)
+        {
+            bool waiting = _armed && !_moving && _crossed < LayerCount;
+            if (!waiting) { _beckClock = 0; _lean = 0; _yield = 0; return; }
+            _beckClock += dt;
+            const float period = 3.4f, dur = 0.95f;
+            float ph = _beckClock % period;
+            float want = 0;
+            if (_beckClock > 1.2f && ph < dur && _hover < 0.3f)
+            {
+                want = Mathf.Sin(ph / dur * Mathf.PI);
+                if (_crossed < _panes.Count) _panes[_crossed].flash = Mathf.Max(_panes[_crossed].flash, 0.5f * want * want);
+            }
+            float amp = 0.02f * (1f + L.Urge);
+            _lean = Mathf.Lerp(_lean, want * amp, 1f - Mathf.Exp(-dt * 12f));
+            _yield = Mathf.Lerp(_yield, 0.008f * _hover, 1f - Mathf.Exp(-dt * 8f));
+            float z = _lean + _yield;
+            _stack.localPosition = _home + _step.normalized * z;
+        }
+
+        static int LayersFor(float forwardSpeed)
+            => Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, 6f, Mathf.InverseLerp(0.4f, 2.2f, forwardSpeed))), 1, 6);
+
+        /// <summary>
+        /// A fingertip on a bar: that one number gives way under the finger and springs back, and its value
+        /// shows beside it. (The vector is a row of plain numbers; this is one of them.)
+        /// </summary>
+        void PokeBars(float dt)
+        {
+            int hitC = -1, hitD = -1;
+            float push = 0;
+            Hands.Hand by = null;
+            float midD = (Dims - 1) * 0.5f;
+            if (!_moving && _stack.gameObject.activeInHierarchy && Hands.I != null)
+                foreach (var h in Hands.I.Both)
+                {
+                    // any fingertip counts, except a palm that is on its way through (that is a push, not a poke)
+                    if (!h.tracked || h.pinching || _pushWindow > 0f) continue;
+                    if (h.open && Vector3.Dot(h.velocity, Root.forward) > 0.25f) continue;
+                    var l = _stack.InverseTransformPoint(h.indexTip);
+                    if (Mathf.Abs(l.z) > 0.022f) continue;
+                    int d = Mathf.RoundToInt(midD - l.y / BarPitch);
+                    if (d < 0 || d >= Dims || Mathf.Abs(l.y - (midD - d) * BarPitch) > BarPitch * 0.5f) continue;
+                    for (int c = 0; c < Tokens.Length; c++)
+                    {
+                        float v = _len[c, d];
+                        float x0 = _colX[c] + Mathf.Min(0, v) - 0.004f, x1 = _colX[c] + Mathf.Max(0, v) + 0.004f;
+                        if (l.x < x0 || l.x > x1) continue;
+                        hitC = c; hitD = d; by = h;
+                        push = Mathf.Clamp(l.z + 0.012f, 0f, 0.014f);   // the bar stays just ahead of the fingertip
+                        break;
+                    }
+                    if (hitC >= 0) break;
+                }
+
+            if (hitC >= 0 && (hitC != _pokeC || hitD != _pokeD))
+            {
+                L.Sfx("tick", 0.9f + 0.03f * hitD, 0.3f);
+                by.Buzz(0.25f, 0.02f);
+            }
+            if (hitC >= 0) { _pokeC = hitC; _pokeD = hitD; }
+            for (int c = 0; c < Tokens.Length; c++)
+                for (int d = 0; d < Dims; d++)
+                {
+                    float to = c == hitC && d == hitD ? push : 0f;
+                    _pokeZ[c, d] = Mathf.Lerp(_pokeZ[c, d], to, 1f - Mathf.Exp(-dt * (to > 0 ? 30f : 12f)));
+                }
+
+            _pokeShow = Mathf.MoveTowards(_pokeShow, hitC >= 0 ? 1f : 0f, dt * (hitC >= 0 ? 8f : 3f));
+            if (_pokeC >= 0 && _pokeShow > 0.01f)
+            {
+                float v = _len[_pokeC, _pokeD];
+                float n = Mathf.Sign(v) * Mathf.Clamp01((Mathf.Abs(v) - 0.006f) / BarMax);
+                _value.Set(n.ToString("+0.00;-0.00"));
+                // beside the tip of the bar, on the side it points to
+                _value.transform.localPosition = new Vector3(_colX[_pokeC] + v + Mathf.Sign(v) * 0.022f, (midD - _pokeD) * BarPitch, -0.016f);
+            }
+            _value.SetAlpha(_pokeShow);
+        }
+
+        /// <summary>
+        /// Pinch the sheet the vectors are about to enter and it comes out a little way for a look: its name
+        /// and what it is made of (注意力 + 前馈) come up to full ink. Let go and it slides back into the stack.
+        /// </summary>
+        void PullPane(float dt)
+        {
+            if (_held != null)
+            {
+                if (_heldBy == null || !_heldBy.tracked || !_heldBy.pinching || _moving || _held.crossed)
+                {
+                    _held = null;
+                    _heldBy = null;
+                    L.Sfx("snap", 0.8f, 0.25f);
+                }
+                else
+                {
+                    var delta = _track.InverseTransformVector(_heldBy.pinchPoint - _heldFrom);
+                    _held.pull = Vector3.Lerp(_held.pull, Vector3.ClampMagnitude(delta, 0.09f), 1f - Mathf.Exp(-dt * 20f));
+                }
+                return;
+            }
+            if (_moving || Hands.I == null || _crossed >= _panes.Count) return;
+            var p = _panes[_crossed];
+            if (p.alpha < 0.9f) return;
+            foreach (var h in Hands.I.Both)
+            {
+                if (!h.tracked || !h.pinchStarted) continue;
+                var l = p.t.InverseTransformPoint(h.pinchPoint);
+                // by its edge or its face, but not through the vectors standing in front of it
+                if (Mathf.Abs(l.x) > 0.26f || Mathf.Abs(l.y) > 0.13f || Mathf.Abs(l.z) > 0.05f) continue;
+                _held = p;
+                _heldBy = h;
+                _heldFrom = h.pinchPoint;
+                p.flash = Mathf.Max(p.flash, 0.4f);
+                h.Buzz(0.35f, 0.03f);
+                L.Sfx("pop", 1.2f, 0.3f);
+                break;
+            }
+        }
+
+        bool HandNear(out bool push, out float speed)
         {
             push = false;
+            speed = 0;
             bool near = false;
             var hands = Hands.I;
             if (hands == null || _stack == null) return false;
@@ -257,6 +454,7 @@ namespace PicoWorld
                 if (h.open) near = true;
                 float fwd = Vector3.Dot(h.velocity, Root.forward);
                 // ignore tracking-jump spikes (> 5 m/s)
+                if (h.open && h.velocity.magnitude < 5f) speed = Mathf.Max(speed, fwd);
                 if (_armed && !_moving && h.open && _crossed < LayerCount && fwd > 0.4f && h.velocity.magnitude < 5f)
                     push = true;
             }
@@ -265,15 +463,18 @@ namespace PicoWorld
 
         // ---------------- the push ----------------
 
-        IEnumerator Push()
+        /// <summary>One push carries the vectors through `count` sheets (PerPush for an ordinary push).</summary>
+        IEnumerator Push(int count = PerPush)
         {
             _moving = true;
-            L.Sfx("whoosh");
             int first = _crossed;
-            int last = Mathf.Min(first + PerPush, LayerCount);
+            int last = Mathf.Min(first + Mathf.Max(1, count), LayerCount);
+            // a shove sounds like one: lower and fuller the further it goes
+            L.Sfx("whoosh", Mathf.Lerp(1.15f, 0.8f, (last - first - 1) / 5f), Mathf.Lerp(0.6f, 1f, (last - first - 1) / 5f));
             Vector3 a = _home, b = _home + _step * (last - first);
+            float travel = 0.55f + 0.18f * (last - first);   // 1.1 s for the ordinary three
 
-            for (float t = 0; t < 1; t += Time.deltaTime / 1.1f)
+            for (float t = 0; t < 1; t += Time.deltaTime / travel)
             {
                 _stack.localPosition = Vector3.Lerp(a, b, WorldKit.EaseInOut(t));
                 for (int i = first; i < last; i++)

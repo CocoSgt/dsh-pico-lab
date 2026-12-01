@@ -74,6 +74,9 @@ namespace PicoWorld
             public Vector3 pos, vel;
             public float baseAlpha, phase;
             public bool near;
+            // a fingertip can brush a line aside; it lights a little and drifts back into the stream
+            public Vector3 push, pushVel;
+            public float half, lit;
         }
 
         readonly List<Frag> _frags = new();
@@ -86,7 +89,9 @@ namespace PicoWorld
         Renderer _rule;
         float _plateW, _hover;
         Grabbable _grab;
-        Vector3 _rest;
+        Vector3 _rest, _lean, _pullSize;
+        Transform _pull;
+        float _readyAt;
         bool _ready, _pulled, _returning, _taken;
 
         public override IEnumerator Play()
@@ -99,12 +104,15 @@ namespace PicoWorld
             StartCoroutine(TargetLoop());
             yield return L.Say("c0_b", "一个大模型在训练时，要读几万亿个这样的词。它知道的一切，都来自这里。");
 
-            yield return L.WaitFor(() => _pulled, "c0_hint", "伸手，从流动的文字里抽出一句。");
+            // the wordless hint: pinch the line and draw it towards yourself
+            yield return L.WaitFor(() => _pulled, "c0_hint", "这一句话，可以朝自己这边带出来。", 25f,
+                Cue.Drag(() => Root.TransformPoint(_rest), () => Root.TransformPoint(_rest + new Vector3(0, -0.01f, -0.15f))));
 
             // the line is out of the stream: let go of the hand, settle it, and let the stream recede
             if (_grab != null) Destroy(_grab);
             _grab = null;
             _taken = true;   // ends TargetLoop even when the wait was skipped
+            if (_pull != null) StartCoroutine(Tween(0.3f, k => { if (_pull != null) _pull.localScale = _pullSize * (1f - k); }));
             L.Sfx("whoosh");
             Burst.Spawn(_target.position, Art.Amber, 50);
             _spawnSide = false;
@@ -152,10 +160,17 @@ namespace PicoWorld
                     nextNear = Random.Range(4.5f, 6.5f);
                 }
 
+                // fingertips in the stream (at most two)
+                int tips = 0;
+                if (Hands.I != null)
+                    foreach (var h in Hands.I.Both)
+                        if (h.tracked && tips < 2) { _tipPos[tips] = h.indexTip; _tipVel[tips] = Root.InverseTransformVector(h.tipVelocity); tips++; }
+
                 for (int i = _frags.Count - 1; i >= 0; i--)
                 {
                     var f = _frags[i];
                     f.pos += f.vel * (dt * _flowSpeed);
+                    Brush(f, tips, dt);
                     float a;
                     if (f.near)
                     {
@@ -171,13 +186,41 @@ namespace PicoWorld
                         if (flat.sqrMagnitude > 0.0001f)
                             f.text.transform.localRotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
                     }
-                    var p = f.pos;
+                    var p = f.pos + f.push;
                     p.y += Mathf.Sin(Time.time * 0.6f + f.phase) * 0.006f;
                     f.text.transform.localPosition = p;
-                    f.text.alpha = f.baseAlpha * a * _flowFade;
+                    f.text.alpha = Mathf.Min(1f, f.baseAlpha * (1f + 0.7f * f.lit)) * a * _flowFade;
                 }
                 yield return null;
             }
+        }
+
+        readonly Vector3[] _tipPos = new Vector3[2], _tipVel = new Vector3[2];
+        float _nextBrushTick;
+
+        /// <summary>
+        /// A fingertip in a passing line carries it along a little and lights it; let go and it drifts back.
+        /// It cannot be taken out of the stream — there is always more text than a hand can hold.
+        /// </summary>
+        void Brush(Frag f, int tips, float dt)
+        {
+            bool touched = false;
+            if (f.pos.z < 0.9f)   // only lines an arm can reach
+                for (int t = 0; t < tips; t++)
+                {
+                    var l = f.text.transform.InverseTransformPoint(_tipPos[t]);
+                    if (Mathf.Abs(l.x) > f.half + 0.02f || Mathf.Abs(l.y) > 0.03f || Mathf.Abs(l.z) > 0.05f) continue;
+                    touched = true;
+                    f.pushVel = Vector3.Lerp(f.pushVel, Vector3.ClampMagnitude(_tipVel[t], 0.8f) * 0.7f, 0.3f);
+                    if (f.lit < 0.2f && Time.time > _nextBrushTick)
+                    {
+                        _nextBrushTick = Time.time + 0.15f;
+                        L.Sfx("tick", 0.8f + 0.3f * Mathf.Abs(Mathf.Sin(f.phase)), 0.14f);
+                    }
+                }
+            f.lit = Mathf.MoveTowards(f.lit, touched ? 1f : 0f, dt * (touched ? 8f : 1.5f));
+            if (!touched) f.pushVel += (-22f * f.push - 5f * f.pushVel) * dt;
+            f.push = Vector3.ClampMagnitude(f.push + f.pushVel * dt, 0.09f);
         }
 
         void SpawnSide(string s, float z)
@@ -195,6 +238,7 @@ namespace PicoWorld
             };
             f.text = Art.Label(s, Root, f.pos, Art.ReadBody, lane == 0 ? Art.Paper : lane == 1 ? Art.Mist : Art.Dim);
             f.text.alpha = 0;
+            f.half = f.text.GetPreferredValues().x * 0.5f;
             _frags.Add(f);
         }
 
@@ -210,6 +254,7 @@ namespace PicoWorld
             };
             f.text = Art.Label(s, Root, f.pos, Art.ReadSmall, Art.Mist);
             f.text.alpha = 0;
+            f.half = f.text.GetPreferredValues().x * 0.5f;
             _frags.Add(f);
         }
 
@@ -243,6 +288,11 @@ namespace PicoWorld
             SetFocus(0.3f);
             _plate.Alpha(0f);
             _targetText.alpha = 0;
+            // a small lip standing proud of the card's lower edge, on the reader's side: something to take hold
+            // of, and it points the way the line wants to go — towards you
+            _pullSize = Vector3.one;
+            _pull = Art.Slab(_target, new Vector3(0, -plateH * 0.5f - 0.001f, -0.008f), 0.05f, 0.007f, 0.014f, Art.SlateHi, 0.003f).transform;
+            _pull.localScale = Vector3.zero;
 
             yield return Tween(4.5f, t =>
             {
@@ -253,10 +303,12 @@ namespace PicoWorld
                 _plate.Alpha(a);
             });
 
+            StartCoroutine(Tween(0.4f, k => { if (_pull != null && !_taken) _pull.localScale = _pullSize * Art.EaseOut(k); }));
             _grab = go.AddComponent<Grabbable>();
             _grab.grabRadius = 0.13f;   // the whole line is the handle, not just its centre
             _grab.onGrab = g => L.Sfx("pop");
             _grab.onRelease = g => { if (!_pulled) StartCoroutine(ReturnToRest()); };
+            _readyAt = Time.time - 2.4f;   // the first probe comes soon after the line has settled
             _ready = true;
         }
 
@@ -275,10 +327,20 @@ namespace PicoWorld
                 }
                 else
                 {
-                    if (!_returning) _target.localPosition = _rest;
-                    // waiting: the border breathes towards amber; a hand coming near brings it fully on
+                    // Waiting, it shows what it wants without a word: every few seconds the line eases out of the
+                    // stream towards the reader and settles back (further, the longer the wait); and it comes to
+                    // meet a hand that approaches.
+                    float cycle = Mathf.Repeat(Time.time - _readyAt, 3.6f);
+                    float probe = cycle < 1.3f ? Mathf.Pow(Mathf.Sin(cycle / 1.3f * Mathf.PI), 2f) : 0f;
+                    var want = new Vector3(0, 0, -0.018f * (1f + L.Urge) * probe);
+                    float d = Reach.Nearest(Root.TransformPoint(_rest), out _, out var tip);
+                    float near = Mathf.Clamp01(1f - (d - 0.06f) / 0.2f);
+                    if (near > 0) want += Vector3.ClampMagnitude(Root.InverseTransformPoint(tip) - _rest, 0.022f) * near;
+                    _lean = Vector3.Lerp(_lean, want, 1f - Mathf.Exp(-Time.deltaTime * 7f));
+                    if (!_returning) _target.localPosition = _rest + _lean;
+                    // the border breathes towards amber; a hand coming near brings it fully on
                     _hover = Mathf.MoveTowards(_hover, HandNear() ? 1f : 0f, Time.deltaTime * 6f);
-                    SetFocus(Mathf.Max(_hover, 0.3f + 0.4f * Art.Breath()));
+                    SetFocus(Mathf.Max(_hover, Mathf.Max(near * 0.8f, 0.3f + 0.4f * Art.Breath())));
                 }
                 yield return null;
             }

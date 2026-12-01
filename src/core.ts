@@ -268,16 +268,19 @@ export async function voicePrompts(o: Options, dir: string) {
   const r = await py(o, dir, ['tools/world.py', 'lines'])
   if (!r.ok) throw new Error(r.stderr.trim().slice(-1500))
   const res = asJson(r.stdout)
-  const prompts = (res.prompts as string[]).map(p => ({ chapter: Number(/prompt_(\d+)\.txt$/.exec(p)?.[1]), file: p, prompt: readFileSync(p, 'utf8'), saveTakeAs: join(dir, 'audio-src', `ch${/prompt_(\d+)\.txt$/.exec(p)?.[1]}.wav`) }))
+  const prompts = (res.prompts as string[]).map(p => {
+    const id = /prompt_(\w+)\.txt$/.exec(p)?.[1] ?? ''
+    return { chapter: /^\d+$/.test(id) ? Number(id) : id, file: p, prompt: readFileSync(p, 'utf8'), saveTakeAs: join(dir, 'audio-src', /^\d+$/.test(id) ? `ch${id}.wav` : `${id}.wav`) }
+  })
   return { ...res, prompts }
 }
 
-export async function splitTake(o: Options, dir: string, take: string, chapter: number, cuts?: string) {
+export async function splitTake(o: Options, dir: string, take: string, chapter: number | string, cuts?: string) {
   const src = isAbsolute(take) ? take : join(dir, take)
   if (!existsSync(src)) throw new Error(`没有文件 ${src}`)
   let wav = src
   if (!/\.wav$/i.test(src)) { // 生成结果可能是 mp3：先转成 wav 放进 audio-src
-    wav = join(dir, 'audio-src', `ch${chapter}.wav`)
+    wav = join(dir, 'audio-src', /^\d+$/.test(String(chapter)) ? `ch${chapter}.wav` : `${chapter}.wav`)
     mkdirSync(dirname(wav), { recursive: true })
     await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', src, '-ar', '44100', '-ac', '1', wav], { env: env() })
   }

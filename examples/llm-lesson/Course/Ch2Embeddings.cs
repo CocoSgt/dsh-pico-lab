@@ -36,6 +36,17 @@ namespace PicoWorld
         readonly List<Transform> _bars = new();
         readonly List<float> _barShow = new();
         bool _unfoldReady, _idReturning, _unfolding;
+        // the unfolded vector answers the hands: a fingertip run along it reads the numbers one by one, and
+        // two hands can pull it longer (there are thousands more where these came from)
+        readonly List<Material> _barBody = new();
+        readonly List<Color> _barBase = new();
+        readonly List<float> _barLit = new();
+        readonly List<TextMeshPro> _vals = new();
+        readonly List<Transform> _more = new();
+        Transform _scale, _open, _close;
+        TextMeshPro _vecNote;
+        float _xc, _half, _stretch = 1f, _stretchFrom, _handsFrom, _peekFrom;
+        bool _vectorLive, _stretching;
 
         // ---- part (b) state ----
         class Region
@@ -59,6 +70,8 @@ namespace PicoWorld
             public Grabbable grab;
             public Vector3 home;
             public bool placed, returning;
+            public Vector3 slot;      // where it sits on its table once placed
+            public Region at;
         }
 
         readonly List<Region> _regions = new();
@@ -96,8 +109,14 @@ namespace PicoWorld
             };
             StartCoroutine(PullLoop());
 
-            yield return L.WaitFor(() => _unfoldReady, "c2_hint", "捏住编号，把它往外拉开。");
+            var idMeets = Hover.On(_id.gameObject);   // the number comes to meet a hand
+            idMeets.lean = 0.012f;
+            idMeets.instanceMaterial = true;
+            _peekFrom = Time.time - 2.0f;
+            yield return L.WaitFor(() => _unfoldReady, "c2_hint", "这个编号里面还有东西，可以捏住它拉开看看。", 25f,
+                Cue.Drag(() => Root.TransformPoint(_idHome), () => Root.TransformPoint(_idHome + new Vector3(0.15f, 0.01f, -0.02f))));
             yield return Unfold();
+            StartCoroutine(VectorLoop());
 
             yield return L.Say("c2_b", "所以每个编号，都会换成一长串数，叫作向量。这里只画了十六个，真实模型里有几千个。");
             yield return L.Say("c2_c", "这串数，就是这个词在一个高维空间里的坐标。训练让意思相近的词，坐标也相近。");
@@ -106,7 +125,8 @@ namespace PicoWorld
             // ================= (b) sort words into regions =================
             yield return BuildSort();
             StartCoroutine(SortLoop());
-            yield return L.WaitFor(() => _placed >= _words.Count, "c2_hint2", "把面前这几个词，各自放进你觉得它属于的那一片。");
+            yield return L.WaitFor(() => _placed >= _words.Count, "c2_hint2", "这几个词，可以各自放进你觉得它属于的那一片。", 25f,
+                Cue.Drag(() => NextWord(true), () => NextWord(false)));
             yield return new WaitForSeconds(0.4f);
             L.Sfx("done");
             yield return L.Say("c2_d", "你凭语感完成的归类，模型是从文本里自己学出来的：出现在相似语境里的词，会被推到一起。");
@@ -121,8 +141,16 @@ namespace PicoWorld
             while (!_unfoldReady && !_unfolding)
             {
                 bool held = _idGrab != null && _idGrab.Held;
-                if (!held && !_idReturning) _id.localPosition = _idHome;
-                // waiting: the amber rule under the number breathes; in the hand it is fully on
+                // Waiting, the number shows what is inside it: its right edge stands a little proud, like a
+                // drawer left ajar, and every few seconds it slides out far enough to let a bar or two show,
+                // then closes again (further, the longer the wait).
+                float cycle = Mathf.Repeat(Time.time - _peekFrom, 3.8f);
+                float peek = cycle < 1.4f ? Mathf.Pow(Mathf.Sin(cycle / 1.4f * Mathf.PI), 2f) : 0f;
+                float urge = 1f + L.Urge;
+                if (!held && !_idReturning) _id.localPosition = _idHome + new Vector3(0.026f * urge * peek, 0, -0.004f * peek);
+                float ajar = held || _idReturning ? 0f : (5f + 3f * Art.Breath(0.7f)) * urge;
+                _id.localRotation = Quaternion.Slerp(_id.localRotation, Quaternion.Euler(0, ajar, 0), 1f - Mathf.Exp(-Time.deltaTime * 8f));
+                // the amber rule under the number breathes; in the hand it is fully on
                 SetIdRule(held ? 1f : 0.4f + 0.6f * Art.Breath());
 
                 // the bars spool out along the thread between the id's home and where the hand holds it
@@ -161,6 +189,9 @@ namespace PicoWorld
             _idGrab = null;
             yield return null;   // let the Grabbable go first
             Art.Paint(_idPill.material, Art.Slate);   // undo its hover glow
+            _id.localRotation = Quaternion.identity;
+            var idHover = _id.GetComponent<Hover>();
+            if (idHover != null) idHover.muted = true;
 
             L.Sfx("snap");
             Burst.Spawn(_id.position, Art.Azure, 40);
@@ -194,7 +225,10 @@ namespace PicoWorld
             // the scale the bars sit on: a zero line with a tick under every dimension, drawn out from its centre
             float x0 = BarX0 - 0.012f, x1 = BarX0 + (Dims - 1) * BarStep + 0.012f;
             float xc = (x0 + x1) * 0.5f;
+            _xc = xc;
+            _half = (x1 - x0) * 0.5f + 0.006f;
             var scale = new GameObject("Scale").transform;
+            _scale = scale;
             scale.SetParent(_vecGroup, false);
             scale.localPosition = new Vector3(xc, RowY, L.reach + 0.002f);
             scale.localScale = new Vector3(0f, 1f, 1f);
@@ -208,10 +242,26 @@ namespace PicoWorld
             var open = Bracket(x0 - 0.006f, -1f, bh);
             var close = Bracket(x1 + 0.006f, 1f, bh);
             open.localScale = close.localScale = new Vector3(1f, 0f, 1f);
+            _open = open;
+            _close = close;
 
             var caption = Art.Label("向量", _vecGroup, new Vector3(xc, RowY + 0.094f, L.reach + 0.01f), Art.ReachBody, Art.Mist);
             var note = Art.Label("示意：16 维，数值为演示", _vecGroup, new Vector3(xc, RowY + 0.077f, L.reach + 0.01f), Art.ReachSmall, Art.Dim);
             caption.alpha = note.alpha = 0;
+            _vecNote = note;
+
+            // the dimensions that are not drawn: three slivers in every gap, flat until two hands pull the row longer
+            var moreMat = Art.Solid(Color.Lerp(Art.Slate, Art.Line, 0.5f));
+            for (int i = 0; i < Dims - 1; i++)
+                for (int j = 0; j < 3; j++)
+                {
+                    float hgt = 0.006f + 0.03f * Mathf.Abs(Mathf.Sin(i * 3.1f + j * 1.7f + 0.4f));
+                    float sgn = Mathf.Sin(i * 1.3f + j * 2.9f) >= 0 ? 1f : -1f;
+                    var m = Art.Prim(PrimitiveType.Cube, _vecGroup, new Vector3(0, RowY + sgn * hgt * 0.5f, L.reach + 0.001f),
+                        new Vector3(0.003f, hgt, 0.004f), moreMat).transform;
+                    m.gameObject.SetActive(false);
+                    _more.Add(m);
+                }
 
             // one decimal, so each read-out fits its 2.6 cm column at the smallest legible size
             var vals = new List<TextMeshPro>();
@@ -222,6 +272,7 @@ namespace PicoWorld
                 var vt = Art.Label(r.ToString("0.0"), _bars[i], new Vector3(0, -BarMaxH - 0.014f, -0.006f), Art.ReachSmall, Art.Mist);
                 vt.alpha = 0;
                 vals.Add(vt);
+                _vals.Add(vt);
             }
 
             yield return Tween(0.7f, t =>
@@ -232,6 +283,99 @@ namespace PicoWorld
                 caption.alpha = note.alpha = t;
                 for (int i = 0; i < Dims; i++) vals[i].alpha = Mathf.Clamp01(t * 2f - i * 0.06f);
             });
+            _vectorLive = true;
+        }
+
+        /// <summary>
+        /// The unfolded vector, while it is on show. A fingertip over a bar brings that one number forward
+        /// (the bar takes its full colour, its read-out turns paper white, a tick whose pitch follows the
+        /// value) — run a finger along the row and you read the vector. Two hands pinching the row and moving
+        /// apart draw it longer: the sixteen spread and the dimensions that were left out show between them.
+        /// Let go and it closes to sixteen again.
+        /// </summary>
+        IEnumerator VectorLoop()
+        {
+            while (!_vectorLive) yield return null;
+            string noteText = _vecNote.text;
+            while (_vectorLive)
+            {
+                float dt = Time.deltaTime;
+                // ---- two hands: stretch ----
+                Hands.Hand a = null, b = null;
+                if (Hands.I != null)
+                    foreach (var h in Hands.I.Both)
+                    {
+                        if (!h.tracked || !h.pinching) continue;
+                        var l = Root.InverseTransformPoint(h.pinchPoint);
+                        if (Mathf.Abs(l.y - RowY) > 0.1f || Mathf.Abs(l.z - L.reach) > 0.09f || Mathf.Abs(l.x - _xc) > _half * _stretch + 0.08f) continue;
+                        if (a == null) a = h; else b = h;
+                    }
+                if (a != null && b != null)
+                {
+                    float d = Vector3.Distance(a.pinchPoint, b.pinchPoint);
+                    if (!_stretching) { _stretching = true; _handsFrom = Mathf.Max(0.05f, d); _stretchFrom = _stretch; a.Buzz(0.3f, 0.03f); b.Buzz(0.3f, 0.03f); }
+                    _stretch = Mathf.Lerp(_stretch, Mathf.Clamp(_stretchFrom * d / _handsFrom, 1f, 1.5f), 1f - Mathf.Exp(-dt * 14f));
+                }
+                else
+                {
+                    _stretching = false;
+                    _stretch = Mathf.Lerp(_stretch, 1f, 1f - Mathf.Exp(-dt * 5f));
+                    if (_stretch < 1.002f) _stretch = 1f;
+                }
+                float open = Mathf.Clamp01((_stretch - 1f) / 0.3f);
+                _scale.localScale = new Vector3(_stretch, 1f, 1f);
+                SetX(_open, _xc - _half * _stretch);
+                SetX(_close, _xc + _half * _stretch);
+                for (int i = 0; i < _more.Count; i++)
+                {
+                    var m = _more[i];
+                    bool show = open > 0.01f;
+                    if (m.gameObject.activeSelf != show) m.gameObject.SetActive(show);
+                    if (!show) continue;
+                    int gap = i / 3, j = i % 3;
+                    float x = BarX0 + (gap + (j + 1) / 4f) * BarStep;
+                    SetX(m, _xc + (x - _xc) * _stretch);
+                    var sc = m.localScale;
+                    sc.x = 0.003f * open;
+                    m.localScale = sc;
+                }
+                string want = open > 0.5f ? "真实模型：几千维" : noteText;
+                if (_vecNote.text != want) _vecNote.text = want;
+
+                // ---- one fingertip: read a number ----
+                for (int i = 0; i < Dims; i++)
+                {
+                    float bx = _xc + (BarX0 + i * BarStep - _xc) * _stretch;
+                    bool on = false;
+                    if (Hands.I != null && !_stretching)
+                        foreach (var h in Hands.I.Both)
+                        {
+                            if (!h.tracked || h.pinching) continue;
+                            var l = Root.InverseTransformPoint(h.indexTip);
+                            if (Mathf.Abs(l.x - bx) < BarStep * 0.5f && Mathf.Abs(l.y - RowY) < BarMaxH + 0.03f && Mathf.Abs(l.z - L.reach) < 0.045f) on = true;
+                        }
+                    if (on && _barLit[i] < 0.15f) L.Sfx("tick", 0.75f + 0.35f * (_values[i] + 1f), 0.2f);
+                    _barLit[i] = Mathf.MoveTowards(_barLit[i], on ? 1f : 0f, dt * (on ? 12f : 3f));
+                    float k = _barLit[i];
+                    SetX(_bars[i], bx);
+                    _bars[i].localScale = new Vector3(1f + 0.12f * k, 1f, 1f);
+                    Art.Paint(_barBody[i], Color.Lerp(_barBase[i], Sign(_values[i]), 0.75f * k));
+                    _vals[i].color = Art.Ink(Color.Lerp(Art.Mist, Art.Paper, k));
+                    _vals[i].transform.localScale = Vector3.one * (1f + 0.25f * k);
+                }
+                yield return null;
+            }
+        }
+
+        static void SetX(Transform t, float x) { var p = t.localPosition; p.x = x; t.localPosition = p; }
+
+        /// <summary>For the wordless hint: the first word still waiting (from = true) and the table it belongs on.</summary>
+        Vector3 NextWord(bool from)
+        {
+            foreach (var w in _words)
+                if (!w.placed && w.tr != null)
+                    return from ? w.tr.position : _regions[w.region].tr.position;
+            return Root.TransformPoint(new Vector3(0, RowY, L.reach));
         }
 
         /// <summary>One square bracket at x, as three hairlines; `dir` −1 opens to the right ("["), +1 to the left.</summary>
@@ -270,6 +414,8 @@ namespace PicoWorld
         IEnumerator ClearVector()
         {
             yield return new WaitForSeconds(0.3f);
+            _vectorLive = false;   // hands off: the vector is being put away
+            yield return null;
             var kids = new List<Transform>();
             var scales = new List<Vector3>();
             foreach (Transform c in _vecGroup) { kids.Add(c); scales.Add(c.localScale); }
@@ -300,8 +446,11 @@ namespace PicoWorld
             float h = Mathf.Max(0.003f, Mathf.Abs(v) * BarMaxH);
             float sgn = v >= 0 ? 1f : -1f;
             // body: slate leaning to the sign colour, more the larger the value (pigment, no glow)
-            Art.Slab(go.transform, new Vector3(0, sgn * h * 0.5f, 0), BarW, h, BarD,
-                Art.Tinted(Sign(v), 0.45f + 0.55f * Mathf.Abs(v)), Mathf.Min(0.002f, h * 0.3f));
+            var baseCol = Art.Tinted(Sign(v), 0.45f + 0.55f * Mathf.Abs(v));
+            var body = Art.Slab(go.transform, new Vector3(0, sgn * h * 0.5f, 0), BarW, h, BarD, baseCol, Mathf.Min(0.002f, h * 0.3f));
+            _barBody.Add(body.sharedMaterial);
+            _barBase.Add(baseCol);
+            _barLit.Add(0f);
             // tip: a thin cap of light in the sign colour (two shared materials for all sixteen)
             if (_capPos == null) { _capPos = Art.Flat(Art.Lit(Art.Azure)); _capNeg = Art.Flat(Art.Lit(Art.Violet)); }
             Art.Prim(PrimitiveType.Cube, go.transform, new Vector3(0, sgn * h, -BarD * 0.5f),
@@ -412,6 +561,7 @@ namespace PicoWorld
                 word.grab.grabRadius = 0.045f;
                 word.grab.onGrab = g => L.Sfx("pop", 1.1f, 0.6f);
                 word.grab.onRelease = g => OnDrop(word);
+                Hover.On(word.tr.gameObject).lean = 0.01f;   // a word comes a little way to meet the hand
             }
         }
 
@@ -449,8 +599,12 @@ namespace PicoWorld
             w.grab = null;
             yield return null;   // let the Grabbable finish its last frame
 
+            var hover = w.tr.GetComponent<Hover>();
+            if (hover != null) hover.lean = 0f;
             int slot = r.filled++;
             var to = r.tr.localPosition + new Vector3(0, slot == 0 ? 0.022f : -0.028f, -0.005f);
+            w.slot = to;
+            w.at = r;
             var from = w.tr.localPosition;
             L.Sfx("snap");
             Burst.Spawn(r.tr.position, r.col, 30);
@@ -465,6 +619,32 @@ namespace PicoWorld
                 w.tile.Rule(r.col, e);
             });
             _placed++;
+
+            // It can still be picked up — and tried on another table. It will not stay there: where a word
+            // sits is decided by what it means, so it goes back to its own.
+            if (w.tr == null) yield break;
+            w.grab = w.tr.gameObject.AddComponent<Grabbable>();
+            w.grab.grabRadius = 0.04f;
+            w.grab.onGrab = g => L.Sfx("pop", 1.1f, 0.5f);
+            w.grab.onRelease = g =>
+            {
+                int over = NearestRegion(w.tr.position, 0.1f);
+                if (over >= 0 && _regions[over] != w.at) L.Sfx("pop", 0.6f, 0.45f);
+                StartCoroutine(BackToSlot(w));
+            };
+        }
+
+        IEnumerator BackToSlot(Word w)
+        {
+            var from = w.tr.localPosition;
+            for (float t = 0; t < 1f; t += Time.deltaTime / 0.5f)
+            {
+                if (w.grab != null && w.grab.Held) yield break;
+                w.tr.localPosition = Vector3.Lerp(from, w.slot, WorldKit.EaseInOut(t));
+                yield return null;
+            }
+            w.tr.localPosition = w.slot;
+            w.tile.Tint(w.at.col, 0.3f);   // repaint: undoes the hover glow it had in the hand
         }
 
         IEnumerator FloatHome(Word w)

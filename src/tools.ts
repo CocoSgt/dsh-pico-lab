@@ -45,7 +45,7 @@ export function createTools(o: Options): Tool[] {
         return jobView(core.autoplay(o, dir, a.timeout ?? 900))
       } },
     { name: 'pico_world_voice', title: 'PICO 世界：旁白', kind: 'edit', description: 'prompts：按 SCRIPT.md 生成 audio-src/lines.json 和每章一段 Seed Audio 1.5 提示词（本身不花钱）。split：把一章生成好的整段旁白（take，wav/mp3）按停顿切成每句一个文件、whisper 核对、统一到 -16 LUFS。normalize：把全部旁白统一到 -16 LUFS。sfx：重新合成五个音效。',
-      parameters: obj(['world', 'action'], { world, action: { type: 'string', enum: ['prompts', 'split', 'normalize', 'sfx'] }, take: { ...str, description: 'split：整章音频的路径' }, chapter: { type: 'integer', description: 'split：第几章（SCRIPT.md 的 ch 序号）' }, cuts: { ...str, description: 'split：自动切不准时手给切点，如 10.39-11.52,15.73-17.64' } }),
+      parameters: obj(['world', 'action'], { world, action: { type: 'string', enum: ['prompts', 'split', 'normalize', 'sfx'] }, take: { ...str, description: 'split：整章音频的路径' }, chapter: { type: ['integer', 'string'], description: 'split：第几章（SCRIPT.md 的 ch 序号，开场是 "intro"）' }, cuts: { ...str, description: 'split：自动切不准时手给切点，如 10.39-11.52,15.73-17.64' } }),
       async execute(a) {
         const dir = core.resolveWorld(o, a.world)
         if (a.action === 'prompts') return core.voicePrompts(o, dir)

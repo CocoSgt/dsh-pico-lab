@@ -43,7 +43,8 @@ namespace PicoWorld
                 }
             };
 
-            yield return L.WaitFor(() => _placed, "c1_hint", "捏住方块，把它放到亮着的底座上。");
+            yield return L.WaitFor(() => _placed, "c1_hint", "捏住方块，把它放到亮着的底座上。",
+                cue: Cue.Drag(() => tile.transform.position, () => Root.TransformPoint(seatPos)));
             yield return L.Say("c1_b", "放对了。这就是这套课的全部手法：碰、捏、搬、推、拧，动作本身就是概念。");
             yield return new WaitForSeconds(1f);
         }

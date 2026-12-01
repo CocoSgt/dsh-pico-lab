@@ -10,6 +10,12 @@ namespace PicoWorld
     /// miss is the loss. Then the loss becomes a small contour map within reach: the player pushes the one
     /// amber ball downhill with a fingertip or an open palm until it settles in the deepest valley, and the
     /// model's guess turns from 星 to 光 as the loss drops.
+    ///
+    /// The ball answers every way a hand can meet it: a fingertip flicks it, an open palm shoves it, a pinch
+    /// (or a closed hand) lifts it off the surface and carries it, and letting go throws it — it drops, bounces
+    /// two or three times and rolls into whichever valley is nearest. There are three: the deep one and two
+    /// shallow ones, where the loss stops at a value that is not low enough (a local minimum) until the ball
+    /// is helped out again. A fingertip moving over the grid reads off the loss at that spot.
     /// </summary>
     public class Ch9Training : Chapter
     {
@@ -18,6 +24,9 @@ namespace PicoWorld
         // landscape (local metres): width along x, depth along z, height amplitude
         const float W = 0.40f, D = 0.28f, Amp = 0.07f, BallR = 0.018f;
         const float Gravity = 1.0f, Friction = 2.0f;
+        const float AirGravity = 5f;       // falling is slowed down so a drop of a few centimetres can be watched
+        const float Bounce = 0.45f;        // speed kept at each bounce: two or three and it lies still
+        const float GrabRadius = 0.05f;
         const float DoneLoss = 0.30f;
 
         const float BallVis = 0.028f;      // drawn diameter of the ball (the touch radius stays BallR)
@@ -51,6 +60,25 @@ namespace PicoWorld
         readonly Vector3[] _prevTip = new Vector3[2];
         readonly bool[] _hadTip = new bool[2];
 
+        // lifting and throwing
+        Hands.Hand _holder;
+        Vector3 _holdVel;
+        float _air, _vy;                   // height above its resting place on the surface, and vertical speed
+        // the ball's own body language (drawn ball only; the physics is untouched)
+        Vector3 _visLean, _visBeckon;
+        float _beckonNext, _beckonT = -1f, _near;
+        Vector2 _beckonDir;
+        LineRenderer _slope;
+        float _slopeA;
+        // reading the loss anywhere on the map
+        LineRenderer _probeX, _probeZ;
+        Material _probeMat;
+        Chip _probe;
+        float _probeA;
+        string _probeText = "";
+        TextMeshPro _localNote;
+        float _localA;
+
         public override IEnumerator Play()
         {
             BuildSentence();
@@ -72,7 +100,11 @@ namespace PicoWorld
 
             _physics = true;
             _physStart = Time.time;
-            yield return L.WaitFor(() => _reached, "c9_hint", "把小球往低处推。");
+            // the wordless hint: an open hand behind the ball, pushing it the way the ground falls
+            var cue = Cue.Push(
+                () => _land.TransformPoint(BallLocal() - Flat3(Downhill()) * 0.05f + Vector3.up * 0.01f),
+                () => _land.TransformPoint(BallLocal() + Flat3(Downhill()) * 0.03f + Vector3.up * 0.01f));
+            yield return L.WaitFor(() => _reached, "c9_hint", "小球想往低处去，可以帮它一把。", 25f, cue);
             L.Sfx("done");
             Burst.Spawn(_ball.position, Art.Jade, 50);
             Art.Paint(_ballMat, Art.Amber);
@@ -227,12 +259,16 @@ namespace PicoWorld
 
         // ------------------------------------------------------------------ landscape
 
-        /// <summary>Normalised height on u,v in [-1,1]: one deep valley, one shallow dip, one hill near the player.</summary>
+        /// <summary>
+        /// Normalised height on u,v in [-1,1]: one deep valley, two shallow ones (local minima — the ball can
+        /// come to rest there with the loss still high), one hill near the player.
+        /// </summary>
         static float F(float u, float v)
         {
             return 0.5f
                    - 0.60f * G(u - 0.45f, v - 0.20f, 0.30f)   // global valley
-                   - 0.22f * G(u + 0.20f, v + 0.25f, 0.18f)   // gentle local dip (on the way)
+                   - 0.26f * G(u + 0.20f, v + 0.25f, 0.16f)   // shallow valley on the way: a low lip towards the deep one
+                   - 0.24f * G(u - 0.55f, v + 0.60f, 0.15f)   // shallow valley, near-right: a place to drop the ball into
                    + 0.30f * G(u + 0.70f, v + 0.60f, 0.30f)   // starting hill, near-left
                    + 0.05f * Mathf.Sin(3.1f * u + 0.5f) * Mathf.Cos(2.7f * v)
                    + 0.18f * (u * u + v * v);
@@ -361,7 +397,25 @@ namespace PicoWorld
             _trail.receiveShadows = false;
             _trail.positionCount = 0;
 
+            // the way down from where the ball stands: a faint tapering line under it (the ball's own colour,
+            // as a trace of light) that comes up as a hand comes near
+            _slope = Art.Stroke(_land, 0.0034f, Color.clear, true);
+            _slope.widthCurve = new AnimationCurve(new Keyframe(0, 1f), new Keyframe(1, 0.15f));
+            _slope.positionCount = 5;
+
+            // reading the map with a fingertip: two short lines of the grid light up and a small number shows
+            _probeMat = Art.Flat(Art.Mist);
+            _probeX = Art.Stroke(_land, 0.0014f, Art.Mist);
+            _probeZ = Art.Stroke(_land, 0.0014f, Art.Mist);
+            _probeX.sharedMaterial = _probeZ.sharedMaterial = _probeMat;
+            _probeX.positionCount = _probeZ.positionCount = 7;
+            _probeX.enabled = _probeZ.enabled = false;
+            _probe = Art.Chip("0.00", Root, Vector3.zero, Art.ReachBody, Art.Mist);
+            _probe.SetAlpha(0);
+
             // live readout just above the far edge
+            _localNote = Art.Label("局部最低点", Root, new Vector3(0.14f, -0.018f, 0.52f), 0.17f, Art.Mist);
+            _localNote.alpha = 0;
             _lossLive = Art.Chip("损失 2.30", Root, new Vector3(0, -0.018f, 0.52f), 0.30f, Art.Vermilion);
             _probLive = Art.Label("", Root, new Vector3(0, -0.062f, 0.52f), 0.15f, Art.Mist);
             _lossLive.SetAlpha(0);
@@ -380,7 +434,38 @@ namespace PicoWorld
             Art.NoShadows(r);
         }
 
-        Vector3 BallLocal() => new Vector3(_pos.x, H(_pos) + BallR, _pos.y);
+        Vector3 BallLocal() => new Vector3(_pos.x, H(_pos) + BallR + _air, _pos.y);
+
+        bool OnGround => _holder == null && _air <= 0f && _vy == 0f;
+
+        static Vector3 Flat3(Vector2 v) => new Vector3(v.x, 0, v.y);
+
+        /// <summary>Unit direction the ground falls away in under the ball (towards the deep valley where it is level).</summary>
+        Vector2 Downhill()
+        {
+            var g = Grad(_pos);
+            if (g.magnitude > 0.02f) return -g.normalized;
+            var to = _valley - _pos;
+            return to.sqrMagnitude > 1e-6f ? to.normalized : Vector2.right;
+        }
+
+        float LossAt(Vector2 p)
+        {
+            float span = Mathf.Max(1e-5f, _hStart - _hMin);
+            return Mathf.Clamp(0.1f + 2.2f * (H(p) - _hMin) / span, 0.1f, 3f);
+        }
+
+        /// <summary>Level ground with higher ground all around: the bottom of a valley (not a hilltop).</summary>
+        bool AtMinimum()
+        {
+            float h = H(_pos);
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * Mathf.PI * 0.25f;
+                if (H(_pos + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 0.014f) < h - 1e-5f) return false;
+            }
+            return true;
+        }
 
         IEnumerator RiseLandscape()
         {
@@ -409,36 +494,215 @@ namespace PicoWorld
             if (_slotWaiting && _slot != null) _slot.Rule(Art.Amber, 0.3f + 0.7f * Art.Breath());
 
             if (!_physics || _land == null) return;
-            // the ball waits for a hand: the same slow breath, as pigment
-            if (!_reached) Art.Paint(_ballMat, Color.Lerp(Art.Tinted(Art.Amber), Art.Amber, 0.55f + 0.45f * Art.Breath()));
             float dt = Mathf.Min(Time.deltaTime, 0.033f);
 
-            PushByHands();
-
-            // two sub-steps of sliding with friction
-            for (int s = 0; s < 2; s++)
+            HoldByHands(dt);
+            if (_holder == null)
             {
-                float h = dt * 0.5f;
-                var g = Grad(_pos);
-                if (_vel.magnitude < 0.012f && g.magnitude < 0.06f) _vel = Vector2.zero;   // rests on flat ground
-                else _vel -= g * (Gravity * h);
-
-                // if the player has been stuck for long, a faint pull toward the valley
-                if (!_reached && Time.time - _physStart > 45f && _vel.magnitude < 0.04f)
-                    _vel += (_valley - _pos).normalized * (0.3f * h);
-
-                _vel *= Mathf.Exp(-Friction * h);
-                _pos += _vel * h;
-
-                float mx = W * 0.5f - BallR, mz = D * 0.5f - BallR;
-                if (Mathf.Abs(_pos.x) > mx) { _pos.x = Mathf.Sign(_pos.x) * mx; _vel.x *= -0.3f; }
-                if (Mathf.Abs(_pos.y) > mz) { _pos.y = Mathf.Sign(_pos.y) * mz; _vel.y *= -0.3f; }
+                if (OnGround) PushByHands();
+                Step(dt);
             }
 
             _ball.localPosition = BallLocal();
-            AddTrailPoint(_ball.localPosition - new Vector3(0, BallR - 0.002f, 0));
-            UpdateLoss();
-            if (!_reached && _loss < DoneLoss) _reached = true;
+            if (OnGround)
+            {
+                AddTrailPoint(_ball.localPosition - new Vector3(0, BallR - 0.002f, 0));
+                // in the air the read-out keeps its last value: the loss belongs to a place on the map
+                UpdateLoss();
+                if (!_reached && _loss < DoneLoss) _reached = true;
+            }
+            BodyLanguage(dt);
+            Probe(dt);
+        }
+
+        /// <summary>Slide on the surface, or — after a throw or a drop — fall, bounce a few times and settle.</summary>
+        void Step(float dt)
+        {
+            float mx = W * 0.5f - BallR, mz = D * 0.5f - BallR;
+            for (int s = 0; s < 2; s++)
+            {
+                float h = dt * 0.5f;
+                if (_air > 0f || _vy != 0f)
+                {
+                    _vy -= AirGravity * h;
+                    _air += _vy * h;
+                    _pos += _vel * h;
+                    if (_air <= 0f)
+                    {
+                        _air = 0f;
+                        if (_vy < -0.2f)
+                        {
+                            L.Sfx("pop", 0.7f, Mathf.Clamp01(-_vy) * 0.5f);
+                            _vy = -_vy * Bounce;
+                            _vel *= 0.75f;
+                            _air = 0.0001f;
+                        }
+                        else _vy = 0f;
+                    }
+                }
+                else
+                {
+                    var g = Grad(_pos);
+                    if (_vel.magnitude < 0.012f && g.magnitude < 0.06f) _vel = Vector2.zero;   // rests on flat ground
+                    else _vel -= g * (Gravity * h);
+
+                    // if the player has been stuck for long, a faint pull toward the valley
+                    if (!_reached && Time.time - _physStart > 45f && _vel.magnitude < 0.04f)
+                        _vel += (_valley - _pos).normalized * (0.3f * h);
+
+                    _vel *= Mathf.Exp(-Friction * h);
+                    _pos += _vel * h;
+                }
+
+                // the edge of the map turns it back: it can never be lost
+                if (Mathf.Abs(_pos.x) > mx) { _pos.x = Mathf.Sign(_pos.x) * mx; _vel.x *= -0.3f; }
+                if (Mathf.Abs(_pos.y) > mz) { _pos.y = Mathf.Sign(_pos.y) * mz; _vel.y *= -0.3f; }
+            }
+        }
+
+        /// <summary>
+        /// A pinch (or a closed hand) on the ball lifts it off the map; it follows the hand, never below the
+        /// surface and never past the edge. Letting go gives it the hand's velocity.
+        /// </summary>
+        void HoldByHands(float dt)
+        {
+            var hs = Hands.I;
+            if (hs == null) return;
+            float mx = W * 0.5f - BallR, mz = D * 0.5f - BallR;
+            if (_holder != null)
+            {
+                if (!_holder.tracked || !(_holder.pinching || _holder.grip))
+                {
+                    _holder.Buzz(0.2f, 0.02f);
+                    _holder = null;
+                    _vel = Vector2.ClampMagnitude(new Vector2(_holdVel.x, _holdVel.z), 0.9f);
+                    _vy = Mathf.Clamp(_holdVel.y, -1.5f, 1.5f);
+                    if (_air < 0.003f && _vy <= 0.05f) { _air = 0f; _vy = 0f; }   // put down, not dropped
+                    else if (_vy == 0f) _vy = -0.001f;
+                    return;
+                }
+                var p = _land.InverseTransformPoint(_holder.pinchPoint);
+                var want = new Vector2(Mathf.Clamp(p.x, -mx, mx), Mathf.Clamp(p.z, -mz, mz));
+                float k = 1f - Mathf.Exp(-dt * 25f);
+                _pos = Vector2.Lerp(_pos, want, k);
+                _air = Mathf.Lerp(_air, Mathf.Max(0f, p.y - (H(_pos) + BallR)), k);
+                _vel = Vector2.zero;
+                _vy = 0f;
+                var v = Vector3.ClampMagnitude(_land.InverseTransformVector(_holder.velocity), 2f);
+                _holdVel = Vector3.Lerp(_holdVel, v, 1f - Mathf.Exp(-dt * 18f));
+                return;
+            }
+            foreach (var h in hs.Both)
+            {
+                if (!h.tracked || !(h.pinchStarted || h.grip)) continue;
+                if (Vector3.Distance(h.pinchPoint, _ball.position) > GrabRadius) continue;
+                _holder = h;
+                _holdVel = Vector3.zero;
+                _trailPts.Clear();
+                _trail.positionCount = 0;
+                h.Buzz(0.4f, 0.04f);
+                L.Sfx("pop", 1.1f, 0.4f);
+                break;
+            }
+        }
+
+        /// <summary>
+        /// What the ball does on its own (the drawn ball only): now and then it leans the way the ground
+        /// falls and is drawn back, as if it could not quite stand still; it leans a little towards a hand
+        /// that comes near; and a faint line under it shows the way down, clearer when the hand is close.
+        /// </summary>
+        void BodyLanguage(float dt)
+        {
+            float d = Reach.Nearest(_ball.position, out _, out var point);
+            float near = _holder != null ? 1f : Mathf.Clamp01(1f - (d - 0.03f) / 0.14f);
+            _near = Mathf.Lerp(_near, near, 1f - Mathf.Exp(-dt * 9f));
+
+            var lean = Vector3.zero;
+            if (_holder == null && _near > 0.01f && !float.IsInfinity(d))
+                lean = Vector3.ClampMagnitude(_ball.InverseTransformPoint(point), 0.006f) * _near;
+            _visLean = Vector3.Lerp(_visLean, lean, 1f - Mathf.Exp(-dt * 7f));
+
+            bool idle = !_reached && OnGround && _vel == Vector2.zero && _near < 0.05f;
+            if (_beckonT < 0f)
+            {
+                if (!idle) _beckonNext = Time.time + 2.5f;
+                else if (Time.time > _beckonNext) { _beckonT = 0f; _beckonDir = Downhill(); }
+            }
+            if (_beckonT >= 0f)
+            {
+                _beckonT += dt / 0.9f;
+                // out quickly, back slowly — held on a string
+                float u = Mathf.Clamp01(_beckonT);
+                float e = u < 0.35f ? Art.EaseOut(u / 0.35f) : 1f - WorldKit.EaseInOut((u - 0.35f) / 0.65f);
+                _visBeckon = Flat3(_beckonDir) * (0.008f * (1f + L.Urge) * e);
+                if (_beckonT >= 1f || !idle) { _beckonT = -1f; _beckonNext = Time.time + 3.2f; _visBeckon = Vector3.zero; }
+            }
+            _ballVis.localPosition = BallVisRest + _visLean + _visBeckon;
+            if (!_reached)
+                Art.Paint(_ballMat, Color.Lerp(Art.Tinted(Art.Amber), Art.Amber, Mathf.Max(_near, 0.55f + 0.45f * Art.Breath())));
+
+            // the way down
+            var g = Grad(_pos);
+            float want = !_reached && OnGround ? Mathf.Clamp01(g.magnitude / 0.12f + 0.25f) * (0.16f + 0.5f * _near) : 0f;
+            _slopeA = Mathf.Lerp(_slopeA, want, 1f - Mathf.Exp(-dt * 5f));
+            bool show = _slopeA > 0.01f;
+            if (_slope.enabled != show) _slope.enabled = show;
+            if (show)
+            {
+                var q = _pos;
+                for (int i = 0; i < _slope.positionCount; i++)
+                {
+                    _slope.SetPosition(i, new Vector3(q.x, H(q) + 0.003f, q.y));
+                    var gq = Grad(q);
+                    q += (gq.magnitude > 0.02f ? -gq.normalized : Downhill()) * 0.011f;
+                }
+                var c = Art.Lit(Art.Amber);
+                _slope.startColor = Art.A(c, _slopeA);
+                _slope.endColor = Art.A(c, 0f);
+            }
+
+            // resting in a valley that is not the deep one
+            bool local = OnGround && _vel == Vector2.zero && _loss >= DoneLoss && AtMinimum();
+            _localA = Mathf.MoveTowards(_localA, local ? 1f : 0f, dt * 2f);
+            _localNote.alpha = _localA * (_lossLive != null ? _lossLive.text.alpha : 1f);
+        }
+
+        /// <summary>A fingertip on the map (away from the ball) reads the loss there: every place has one.</summary>
+        void Probe(float dt)
+        {
+            bool found = false;
+            var at = Vector2.zero;
+            var hs = Hands.I;
+            if (hs != null)
+                foreach (var h in hs.Both)
+                {
+                    if (!h.tracked || h == _holder || h.pinching) continue;
+                    var t = _land.InverseTransformPoint(h.indexTip);
+                    if (Mathf.Abs(t.x) > W * 0.5f || Mathf.Abs(t.z) > D * 0.5f) continue;
+                    var p = new Vector2(t.x, t.z);
+                    if (Mathf.Abs(t.y - H(p)) > 0.022f || Vector2.Distance(p, _pos) < 0.045f) continue;
+                    found = true;
+                    at = p;
+                    break;
+                }
+            _probeA = Mathf.MoveTowards(_probeA, found ? 1f : 0f, dt * (found ? 6f : 3f));
+            bool show = _probeA > 0.01f;
+            if (_probeX.enabled != show) _probeX.enabled = _probeZ.enabled = show;
+            _probe.SetAlpha(_probeA * 0.9f);
+            if (!show) return;
+            _probeMat.SetColor("_BaseColor", Color.Lerp(Color.Lerp(Art.Void, Art.Slate, 0.2f), Art.Mist, _probeA));
+            if (!found) return;
+            for (int i = 0; i < 7; i++)
+            {
+                float o = (i - 3) * 0.006f;
+                var px = new Vector2(Mathf.Clamp(at.x + o, -W * 0.5f, W * 0.5f), at.y);
+                var pz = new Vector2(at.x, Mathf.Clamp(at.y + o, -D * 0.5f, D * 0.5f));
+                _probeX.SetPosition(i, new Vector3(px.x, H(px) + 0.0015f, px.y));
+                _probeZ.SetPosition(i, new Vector3(pz.x, H(pz) + 0.0015f, pz.y));
+            }
+            string text = LossAt(at).ToString("0.00");
+            if (text != _probeText) { _probeText = text; _probe.Set(text); _probe.SetAlpha(_probeA * 0.9f); }
+            _probe.transform.localPosition = Root.InverseTransformPoint(_land.TransformPoint(new Vector3(at.x, H(at) + 0.03f, at.y)));
         }
 
         void PushByHands()
@@ -449,12 +713,13 @@ namespace PicoWorld
             foreach (var h in hs.Both)
             {
                 int idx = i++;
-                if (!h.tracked) { _hadTip[idx] = false; continue; }
+                if (!h.tracked || h.pinching) { _hadTip[idx] = false; continue; }
                 var tip = _land.InverseTransformPoint(h.indexTip);
                 var tipVel = _hadTip[idx] && Time.deltaTime > 0 ? (tip - _prevTip[idx]) / Time.deltaTime : Vector3.zero;
                 _prevTip[idx] = tip;
                 _hadTip[idx] = true;
-                TryPush(tip, 0.012f, tipVel);
+                // fingers closing for a pinch are about to pick the ball up, not push it away
+                if (Vector3.Distance(h.indexTip, h.thumbTip) > 0.045f || h.isController) TryPush(tip, 0.012f, tipVel);
                 if (h.open) TryPush(_land.InverseTransformPoint(h.palm), 0.035f, _land.InverseTransformVector(h.velocity));
             }
         }
@@ -477,7 +742,7 @@ namespace PicoWorld
             if (dir.sqrMagnitude < 1e-6f) return;
             dir.Normalize();
 
-            float speed = Mathf.Clamp(Vector2.Dot(hv, dir), 0.1f, 0.45f);
+            float speed = Mathf.Clamp(Vector2.Dot(hv, dir), 0.1f, 0.7f);   // a flick sends it further than a nudge
             float along = Vector2.Dot(_vel, dir);
             if (along < speed) _vel += dir * (speed - along);
             _pos += dir * Mathf.Min(reach - d.magnitude, 0.01f);
@@ -500,8 +765,7 @@ namespace PicoWorld
 
         void UpdateLoss()
         {
-            float span = Mathf.Max(1e-5f, _hStart - _hMin);
-            _loss = Mathf.Clamp(0.1f + 2.2f * (H(_pos) - _hMin) / span, 0.1f, 3f);
+            _loss = LossAt(_pos);
             SetLossTexts(_loss, _lossLive, _probLive);
             SetLossTexts(_loss, _lossTop, _probTop);
 
@@ -594,10 +858,10 @@ namespace PicoWorld
                     float a = Random.value * Mathf.PI * 2f;
                     nudge = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.0012f;
                 }
-                _ballVis.localPosition = BallVisRest + nudge * (1f - tick / 0.12f);
+                if (OnGround && _vel == Vector2.zero)   // (a ball being played with is left alone)
+                    _ballVis.localPosition = BallVisRest + nudge * (1f - tick / 0.12f);
                 yield return null;
             }
-            _ballVis.localPosition = BallVisRest;
             steps.text = "训练第 300,000 步";
             tokens.text = $"已读 {Zh(3e12)} 个词元";
             L.Sfx("done", 0.8f, 0.6f);

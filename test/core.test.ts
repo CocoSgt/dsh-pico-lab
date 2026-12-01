@@ -27,15 +27,18 @@ test('starter world: placeholders filled, script and code agree', async () => {
   assert.match(v.prompts[0].prompt, /旁白（同一位/)   // no voice_ref yet: the first chapter describes the voice
 })
 
-test('example world 走进大模型: all 57 lines have narration', async () => {
+test('example world 走进大模型: all 61 lines have narration', async () => {
   const w = core.createWorld(o, { title: '走进大模型', slug: 'llm-lesson', from: 'llm-lesson', packageId: 'com.picoworld.llmdemo' })
   const c = await core.checkWorld(o, w.dir)
   assert.equal(c.check.ok, true, JSON.stringify(c.check))
-  assert.equal(c.check.lines, 57)
+  assert.equal(c.check.lines, 61)
   assert.deepEqual(c.check.missingNarration, [])
-  assert.equal(c.check.order.length, 11)
+  assert.equal(c.check.order.length, 12)
+  assert.equal(c.check.order[0], 'ChIntro')
+  assert.ok(existsSync(join(w.dir, 'Assets/PicoWorld/Resources/Audio/ambient.wav')))
   const v = await core.voicePrompts(o, w.dir)
-  assert.match(v.prompts[1].prompt, /使用参考音频1的声音/)   // voice_ref.wav ships with the example
+  assert.match(v.prompts[1].prompt, /使用参考音频1的声音/)
+  assert.ok(v.prompts.some((p: any) => p.chapter === 'intro' && p.saveTakeAs.endsWith('intro.wav')))   // voice_ref.wav ships with the example
 })
 
 test('guards: protected package, bad slug, existing dir', () => {

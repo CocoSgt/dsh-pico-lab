@@ -28,6 +28,10 @@ namespace PicoWorld
             public Renderer core;
             public LineRenderer ring;
             public TextMeshPro label;
+            public Point neighbour;      // the nearest other word in this space
+            public LineRenderer link;    // hairline to it, shown while a finger is on the point
+            public float lit;
+            public Nudgeable nudge;
         }
 
         readonly Dictionary<string, Point> _pts = new();
@@ -45,6 +49,18 @@ namespace PicoWorld
         bool _ringPulse;
         bool _snapping;
 
+        // interaction polish: the arrow beckons towards 国王 and shows where it would land; the chart's
+        // points answer a fingertip; a second hand can bend the arrow, which always springs back
+        Transform _body;                 // everything visible of the arrow (turned / stretched by two hands)
+        Overlay _beckon;                 // the arrow's own small motion, laid over wherever it rests
+        Vector3 _lean;
+        bool _waitOver;
+        LineRenderer _previewLine, _previewLand;
+        float _previewA;
+        float _twist, _stretch = 1f;
+        readonly List<Point> _all = new();
+        Material _linkMat;
+
         public override IEnumerator Play()
         {
             BuildSpace();
@@ -58,10 +74,19 @@ namespace PicoWorld
             _grab.grabRadius = 0.08f;
             _grab.onGrab = _ => { _ringPulse = true; L.Sfx("pop", 1.1f, 0.6f); };
             _grab.onRelease = OnRelease;
+            // a second hand can turn and stretch the arrow while it is held; let go and it is 男→女 again
+            _grab.onTwoHands = (_, stretch, twist) =>
+            {
+                _stretch = Mathf.Clamp(stretch, 0.6f, 1.7f);
+                _twist = Mathf.Clamp(twist, -150f, 150f);
+            };
             StartCoroutine(RingLoop());
             StartCoroutine(HandleLoop());
+            StartCoroutine(BeckonLoop());
 
-            yield return L.WaitFor(() => _snapped, "c3_hint", "抓起这段位移，把它的起点搭到“国王”上。");
+            yield return L.WaitFor(() => _snapped, "c3_hint", "这段位移，也可以搭到“国王”身上试试。", 25f,
+                Cue.Drag(() => _arrow.position, () => _pts["国王"].t.position));
+            _waitOver = true;
 
             yield return new WaitForSeconds(0.4f);
             var formula = Art.Label("国王 − 男人 + 女人 ≈ 王后", Root, new Vector3(0f, 0.14f, L.read), Art.ReadTitle);
@@ -130,6 +155,70 @@ namespace PicoWorld
             ringGo.localPosition = _pts["国王"].t.localPosition;
             _ring = Circle(ringGo, Art.Additive(Color.white), 0.025f, 0.0014f);
             SetRing(_ring, 0f);
+
+            // where the arrow would lie if its tail were set on 国王: a hairline and a small landing circle,
+            // paper white and very faint (never a second amber). Shown only while a hand is near the arrow.
+            var king = _pts["国王"].t.localPosition;
+            var previewMat = Art.Additive(Color.white);
+            _previewLine = Seg(Root, previewMat, 0.0016f, king, king + G);
+            var land = new GameObject("Landing").transform;
+            land.SetParent(Root, false);
+            land.localPosition = king + G;
+            _previewLand = Circle(land, previewMat, 0.012f, 0.0012f);
+            SetPreview(0f);
+
+            // every point knows its nearest neighbour: touching a word shows what it sits next to
+            _linkMat = Art.Additive(Color.white);
+            foreach (var p in _all)
+            {
+                float best = float.MaxValue;
+                foreach (var q in _all)
+                {
+                    if (q == p) continue;
+                    float d = Vector3.Distance(p.t.localPosition, q.t.localPosition);
+                    if (d < best) { best = d; p.neighbour = q; }
+                }
+                p.link = Seg(Root, _linkMat, 0.0012f, p.t.localPosition, p.neighbour.t.localPosition);
+                p.link.startColor = p.link.endColor = Art.A(Art.Paper, 0f);
+                p.link.enabled = false;
+            }
+            StartCoroutine(PointLoop());
+        }
+
+        void SetPreview(float a)
+        {
+            _previewA = a;
+            bool on = a > 0.004f;
+            if (_previewLine.enabled != on) { _previewLine.enabled = on; _previewLand.enabled = on; }
+            if (!on) return;
+            var c = Art.A(Art.Paper, Mathf.Clamp01(a));
+            _previewLine.startColor = _previewLine.endColor = c;
+            _previewLand.startColor = _previewLand.endColor = c;
+        }
+
+        /// <summary>
+        /// The chart answers a curious finger: a touched point gives way and springs back (Nudgeable), swells
+        /// a little, and a hairline shows the word it sits closest to — nearness is the meaning of this space.
+        /// </summary>
+        IEnumerator PointLoop()
+        {
+            while (true)
+            {
+                float dt = Time.deltaTime;
+                foreach (var p in _all)
+                {
+                    bool touched = p.nudge != null && p.nudge.Touched;
+                    p.lit = Mathf.MoveTowards(p.lit, touched ? 1f : 0f, dt * (touched ? 6f : 1.4f));
+                    bool on = p.lit > 0.01f && p.t.gameObject.activeSelf;
+                    if (p.link.enabled != on) p.link.enabled = on;
+                    p.core.transform.localScale = Vector3.one * (DotSize * (1f + 0.5f * p.lit));
+                    if (!on) continue;
+                    p.link.SetPosition(0, p.t.localPosition);
+                    p.link.SetPosition(1, p.neighbour.t.localPosition);
+                    p.link.startColor = p.link.endColor = Art.A(Art.Paper, 0.55f * p.lit);
+                }
+                yield return null;
+            }
         }
 
         void AddPair(string a, string b, Vector3 offA, Vector3 jitterB)
@@ -147,8 +236,16 @@ namespace PicoWorld
             var core = Art.Prim(PrimitiveType.Sphere, root, Vector3.zero, Vector3.one * DotSize, _dotMat);
             var ring = Circle(root, _ringMat, RingRadius, 0.0009f);
             var label = Art.Label(name, root, new Vector3(0, LabelUp, 0), WordSize);
+            // it gives way under a fingertip and springs back; quiet on approach (the arrow is what beckons)
+            var hover = Hover.On(root.gameObject);
+            hover.tick = false;
+            hover.glow = false;
+            var nudge = Nudgeable.On(root.gameObject, 0.02f, 0.018f);
+            nudge.onPoke = (_, __) => L.Sfx("tick", 0.8f, 0.3f);
             root.gameObject.SetActive(false);
-            _pts[name] = new Point { t = root, core = core, ring = ring, label = label };
+            var pt = new Point { t = root, core = core, ring = ring, label = label, nudge = nudge };
+            _pts[name] = pt;
+            _all.Add(pt);
         }
 
         IEnumerator Appear()
@@ -187,14 +284,25 @@ namespace PicoWorld
             // the arrow is the one amber light of this chapter: thin, so it may glow
             var lit = Art.Flat(Art.Lit(Art.Amber));
 
-            // first renderer = tail knob, a matte amber bead (Grabbable brightens it when the hand is near)
-            Art.Prim(PrimitiveType.Sphere, _arrow, Vector3.zero, Vector3.one * 0.014f, Art.Solid(Art.Amber));
+            // everything visible hangs under one node, so two hands can turn and stretch the arrow without
+            // moving the thing the Grabbable holds
+            _body = new GameObject("Body").transform;
+            _body.SetParent(_arrow, false);
 
-            var shaft = Art.Prim(PrimitiveType.Cylinder, _arrow, Vector3.zero, Vector3.zero, lit).transform;
+            // first renderer = tail knob, a matte amber bead (Grabbable brightens it when the hand is near)
+            var beadMat = Art.Solid(Art.Amber);
+            Art.Prim(PrimitiveType.Sphere, _body, Vector3.zero, Vector3.one * 0.014f, beadMat);
+
+            var shaft = Art.Prim(PrimitiveType.Cylinder, _body, Vector3.zero, Vector3.zero, lit).transform;
             shaft.localRotation = rot;
 
+            // a small collar on the shaft: something for finger and thumb to close on
+            var grip = Art.Prim(PrimitiveType.Cylinder, _body, dir * len * 0.4f, Vector3.zero, beadMat).transform;
+            grip.localRotation = rot;
+            StartCoroutine(Art.Tween(0.5f, k => { if (grip != null) grip.localScale = new Vector3(0.0105f, 0.0065f, 0.0105f) * Art.EaseOut(k); }));
+
             var head = new GameObject("Head").transform;
-            head.SetParent(_arrow, false);
+            head.SetParent(_body, false);
             head.localRotation = rot;
             head.gameObject.AddComponent<MeshFilter>().sharedMesh = ConeMesh(20);
             var headR = head.gameObject.AddComponent<MeshRenderer>();
@@ -202,10 +310,10 @@ namespace PicoWorld
             Art.NoShadows(headR);
 
             // a thin ring around the tail breathes while the arrow waits to be picked up
-            _handle = Circle(_arrow, Art.Additive(Art.Lit(Art.Amber)), 0.013f, 0.0011f);
+            _handle = Circle(_body, Art.Additive(Art.Lit(Art.Amber)), 0.013f, 0.0011f);
             _handle.startColor = _handle.endColor = new Color(1f, 1f, 1f, 0f);
 
-            var label = Art.Label("男 → 女", _arrow, dir * len * 0.5f + new Vector3(0, -0.02f, 0), Art.ReachBody, Art.Amber);
+            var label = Art.Label("男 → 女", _body, dir * len * 0.5f + new Vector3(0, -0.02f, 0), Art.ReachBody, Art.Amber);
             label.alpha = 0;
 
             const float headLen = 0.02f, headW = 0.0095f, shaftD = 0.004f;
@@ -258,7 +366,79 @@ namespace PicoWorld
             }
             // dropped too far away from the space: bring it back
             var local = Root.InverseTransformPoint(g.transform.position);
-            if ((local - Centre).magnitude > 0.3f) g.StartCoroutine(g.Fly(Root.TransformPoint(_pts["男人"].t.localPosition), 0.4f));
+            if ((local - Centre).magnitude > 0.3f)
+            {
+                g.Home = Root.TransformPoint(_pts["男人"].t.localPosition);
+                g.ReturnHome(0.4f);
+            }
+        }
+
+        /// <summary>
+        /// The arrow asks to be moved without a word: every few seconds it slides a short way towards 国王 and
+        /// comes back (further when the wait drags on); a hand coming near is met half way, and the place it
+        /// would land shows faintly on 国王. A second hand's turn / stretch is applied here and eased away
+        /// again when it lets go: the direction was learned, it is not yours to change.
+        /// </summary>
+        IEnumerator BeckonLoop()
+        {
+            float clock = 1.5f, twist = 0, stretch = 1f, preview = 0;
+            while (_arrow != null && !_snapped && !_waitOver)
+            {
+                float dt = Time.deltaTime;
+                bool held = _grab != null && _grab.Held;
+                var king = _pts["国王"].t.localPosition;
+
+                // two hands
+                bool two = held && _grab.TwoHanded;
+                float k = 1f - Mathf.Exp(-dt * (two ? 20f : 7f));
+                twist = Mathf.Lerp(twist, two ? _twist : 0f, k);
+                stretch = Mathf.Lerp(stretch, two ? _stretch : 1f, k);
+                if (!two) { _twist = 0; _stretch = 1f; }
+                _body.localRotation = Quaternion.AngleAxis(twist, Vector3.forward);
+                _body.localScale = Vector3.one * stretch;
+
+                float near = held ? 1f : Reach.Nearness(_arrow.position, 0.05f, 0.22f);
+                if (!held && !_snapping)
+                {
+                    // the slide towards 国王: one soft out-and-back every 4.2 s
+                    clock += dt;
+                    float phase = Mathf.Repeat(clock, 4.2f) / 1.1f;
+                    float pulse = phase < 1f ? Mathf.Sin(phase * Mathf.PI) : 0f;
+                    pulse *= pulse;
+                    var rest = _beckon.Rest(_arrow);
+                    var to = king - rest;
+                    var slide = to.sqrMagnitude > 1e-6f ? to.normalized * (0.02f * (1f + L.Urge) * pulse * (1f - near)) : Vector3.zero;
+                    // meeting the hand
+                    var want = Vector3.zero;
+                    if (near > 0.001f)
+                    {
+                        Reach.Nearest(_arrow.position, out _, out var point);
+                        want = Vector3.ClampMagnitude(Root.InverseTransformVector(point - _arrow.position), 0.014f) * near;
+                    }
+                    _lean = Vector3.Lerp(_lean, want, 1f - Mathf.Exp(-dt * 7f));
+                    _beckon.Apply(_arrow, slide + _lean);
+                    preview = Mathf.MoveTowards(preview, Mathf.Max(0.32f * near, 0.14f * pulse * (1f + L.Urge)), dt * 1.2f);
+                }
+                else
+                {
+                    _lean = Vector3.zero;
+                    // in the hand: the landing place stays up, a little clearer as the tail nears 国王
+                    float d = Vector3.Distance(Root.InverseTransformPoint(_arrow.position), king);
+                    preview = Mathf.MoveTowards(preview, 0.3f + 0.3f * Mathf.Clamp01(1f - (d - 0.05f) / 0.2f), dt * 1.5f);
+                }
+                SetPreview(preview);
+                yield return null;
+            }
+            // settled (or the wait was given up): the arrow is itself again and the preview goes
+            float t0 = twist, s0 = stretch, a0 = _previewA;
+            yield return Art.Tween(0.35f, e =>
+            {
+                if (_body == null) return;
+                _body.localRotation = Quaternion.AngleAxis(Mathf.Lerp(t0, 0, e), Vector3.forward);
+                _body.localScale = Vector3.one * Mathf.Lerp(s0, 1f, e);
+                SetPreview(a0 * (1f - e));
+            });
+            SetPreview(0f);
         }
 
         IEnumerator Snap(Grabbable g, Vector3 king)
