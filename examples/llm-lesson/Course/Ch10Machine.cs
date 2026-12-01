@@ -120,11 +120,16 @@ namespace PicoWorld
 
         // ------------------------------------------------------------------ build
 
+        const float PipeZ = 0.44f;
+
         void Build()
         {
             _pipe = new GameObject("Pipeline").transform;
             _pipe.SetParent(Root, false);
-            _pipe.localPosition = new Vector3(0, 0f, 0.62f);
+            // within reach (33-45 cm): the whole line is pulled in from 0.62 m and scaled by the same
+            // ratio, so it covers the same angle as before and every station is a hand's reach away
+            _pipe.localPosition = new Vector3(0, 0f, PipeZ);
+            _pipe.localScale = Vector3.one * (PipeZ / 0.62f);
 
             // the rail: one hairline behind the stations
             _conduitMat = Art.Flat(Art.Slate);
@@ -291,7 +296,7 @@ namespace PicoWorld
 
             // a hairline feed from the lever to the start of the rail
             var from = lever.localPosition + new Vector3(-0.03f, 0, 0.02f);
-            var to = _pipe.localPosition + new Vector3(-Span, 0, 0.012f);
+            var to = _pipe.localPosition + _pipe.localScale.x * new Vector3(-Span, 0, 0.012f);
             var mid = new Vector3(to.x, from.y, (from.z + to.z) * 0.5f);   // runs low, under the station labels, then rises to the rail
             var feed = Art.Stroke(Root, 0.0014f, Art.Slate);
             _feedMat = feed.sharedMaterial;
