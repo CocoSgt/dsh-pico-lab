@@ -73,3 +73,7 @@ pnpm install && pnpm build && npm test
 测试用独立的 DSH：`DSH_HOME=~/.dsh-pico-world-test dsh pw-headless "…"`，不要在 `~/.dsh` 上起第二个 DSH。`scripts/extract-template.py` 是当初从《走进大模型》工程抽模板的一次性脚本，模板之后手改过，重跑要 `--force`。
 
 字体、示例音色等第三方素材见 `NOTICE.md`。
+
+## 许可
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md)：除商业用途外，可以随意使用、修改、分享。

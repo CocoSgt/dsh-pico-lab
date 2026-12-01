@@ -3,16 +3,68 @@
   "version": "0.1.0",
   "private": true,
   "description": "PICO Lab（PICO 世界工坊） for DeepSeek Harness: 一句话搭出一个能走进去的世界——PICO 头显里的十分钟互动课，缺什么引导装什么，自带示例《走进大模型》",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CocoSgt/dsh-pico-lab.git"
+  },
+  "homepage": "https://github.com/CocoSgt/dsh-pico-lab#readme",
+  "bugs": "https://github.com/CocoSgt/dsh-pico-lab/issues",
   "type": "module",
-  "engines": { "dsh": ">=0.2.2-rc.1", "node": ">=22" },
+  "engines": {
+    "dsh": ">=0.2.2-rc.1",
+    "node": ">=22"
+  },
   "main": "lib/index.mjs",
-  "exports": { ".": { "default": "./lib/index.mjs" }, "./package.json": "./package.json" },
-  "bin": { "pico-lab": "bin/cli.mjs" },
+  "exports": {
+    ".": {
+      "default": "./lib/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "pico-lab": "bin/cli.mjs"
+  },
   "icon": "./icon.svg",
-  "files": ["lib", "bin", "template", "examples", "cordis.patch.yml", "icon.svg", "README.md", "NOTICE.md"],
-  "scripts": { "build": "rm -rf lib && tsdown", "typecheck": "tsc --noEmit", "test": "node --experimental-transform-types --no-warnings --test test/*.test.ts" },
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
-  "peerDependencies": { "@deepseek-ai/cordis": "*", "@deepseek-ai/schemastery": "*" },
-  "devDependencies": { "@deepseek-ai/cordis": "^4.1.0", "@deepseek-ai/schemastery": "^3.19.0", "@types/node": "^24.0.0", "tsdown": "^0.22.14", "typescript": "^5.9.2" },
-  "keywords": ["dsh", "dsh-plugin", "pico", "vr", "unity", "lesson", "xr"]
+  "files": [
+    "lib",
+    "bin",
+    "template",
+    "examples",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "NOTICE.md",
+    "LICENSE.md"
+  ],
+  "scripts": {
+    "build": "rm -rf lib && tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-transform-types --no-warnings --test test/*.test.ts"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "@types/node": "^24.0.0",
+    "tsdown": "^0.22.14",
+    "typescript": "^5.9.2"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "pico",
+    "vr",
+    "unity",
+    "lesson",
+    "xr"
+  ]
 }
