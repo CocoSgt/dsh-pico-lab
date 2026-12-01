@@ -36,7 +36,7 @@ export function apply(ctx: Context, config: Config): void {
     const url = new URL(req.url ?? '/', 'http://x'), route = url.pathname.replace(/^\/pico-lab\/?/, ''), q = url.searchParams
     try {
       if (req.method === 'GET') {
-        if (route === 'api/state') return send(res, 200, { deps: await depsNow(q.get('fresh') === '1'), ...core.listWorlds(o), headsets: (await core.devices()).devices, jobs: await core.waitJobs(undefined, 0, 12) })
+        if (route === 'api/state') return send(res, 200, { deps: await depsNow(q.get('fresh') === '1'), ...core.worldCards(o), headsets: (await core.devices()).devices, jobs: await core.waitJobs(undefined, 0, 12) })
         if (route === 'api/world') return send(res, 200, await core.worldView(o, core.resolveWorld(o, q.get('slug') ?? '')))
         if (route === 'api/jobs') return send(res, 200, { jobs: await core.waitJobs(q.get('ids')?.split(',').filter(Boolean), 0, Number(q.get('lines') ?? 60)) })
         if (route === 'file') {
@@ -52,8 +52,9 @@ export function apply(ctx: Context, config: Config): void {
       const b = await body(req)
       const job = (j: core.Job) => send(res, 200, { job: j.id, title: j.title })
       if (route === 'api/install') { deps = undefined; return job(await core.installDep(o, String(b.dep))) }
-      if (route === 'api/create') return send(res, 200, core.createWorld(o, b))
+      if (route === 'api/create') return send(res, 200, b.slug ? core.createWorld(o, b) : core.createFromIdea(o, b))
       const dir = core.resolveWorld(o, String(b.slug ?? ''))
+      if (route === 'api/update') return send(res, 200, core.updateWorld(o, dir, b.set ?? {}))
       if (route === 'api/open') { const e = await core.editorFor(dir); return e ? send(res, 200, { open: true }) : job(core.openWorld(o, dir)) }
       if (route === 'api/autoplay') { if (!(await core.editorFor(dir))) throw new Error('先在 Unity 里打开这个世界'); return job(core.autoplay(o, dir, 1500)) }
       if (route === 'api/deploy') { if (!(await core.editorFor(dir))) throw new Error('先在 Unity 里打开这个世界'); return job(core.deploy(o, dir, !!b.buildOnly, b.serial)) }

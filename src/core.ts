@@ -1,5 +1,5 @@
 /** PICO 世界工坊的本体：依赖检查与安装、从模板生成世界、在 Unity 编辑器里试玩、配音切分、部署。DSH 工具和命令行共用。 */
-import { spawn, execFile } from 'node:child_process'
+import { spawn, execFile, execFileSync } from 'node:child_process'
 import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -135,7 +135,7 @@ export async function installDep(o: Options, id: string): Promise<Job> {
 
 // ---------------------------------------------------------------- worlds
 
-export interface WorldInfo { slug: string; title: string; dir: string; packageId: string; from: string; created: string; voice?: string; audience?: string }
+export interface WorldInfo { slug: string; title: string; dir: string; packageId: string; from: string; created: string; voice?: string; audience?: string; pitch?: string }
 
 export function resolveWorld(o: Options, w: string): string {
   const dir = isAbsolute(w) ? w : w.startsWith('~/') ? join(HOME, w.slice(2)) : join(o.worldsDir, w)
@@ -194,7 +194,7 @@ export function createWorld(o: Options, a: CreateArgs) {
   const ps = join(dir, 'ProjectSettings/ProjectSettings.asset')
   const esc = (s: string) => `"${[...s].map(c => c.charCodeAt(0) < 128 ? c : `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`).join('').replace(/"/g, '\\"')}"`
   writeFileSync(ps, readFileSync(ps, 'utf8').replace('__PRODUCT_NAME__', esc(title)).replace('__COMPANY__', esc(a.company ?? 'PICO World')).replace('__PACKAGE_ID__', packageId))
-  const info: Omit<WorldInfo, 'dir'> = { slug, title, packageId, from, created: new Date().toISOString(), ...(a.audience ? { audience: a.audience } : {}) }
+  const info: Omit<WorldInfo, 'dir'> = { slug, title, packageId, from, created: new Date().toISOString(), ...(a.audience ? { audience: a.audience } : {}), ...(a.pitch ? { pitch: a.pitch } : {}) }
   writeFileSync(join(dir, 'world.json'), JSON.stringify(info, null, 2) + '\n')
   return { ...info, dir, next: '下一步：pico_world_open 在 Unity 里打开（第一次要下载 PICO XR SDK、导入资源，十来分钟），然后 pico_world_autoplay 自动试玩。写课先读世界里的 AUTHORING.md。' }
 }
@@ -314,9 +314,109 @@ export async function worldView(o: Options, dir: string) {
   const w = readWorld(dir)
   const apk = join(dir, 'Builds', `${w.slug}.apk`)
   return { world: w, check, script, editor, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
-    running: [...jobs.values()].filter(j => j.cwd === dir && j.state === 'running').map(j => ({ id: j.id, title: j.title })) }
+    running: [...jobs.values()].filter(j => j.cwd === dir && j.state === 'running').map(j => ({ id: j.id, title: j.title, started: j.started })),
+    pitch: w.pitch ?? worldMdField(dir, '一句话'), locked: existsSync(join(dir, 'Library')) || !!editor }
 }
 
 export function narrationFile(dir: string, key: string): string | undefined {
   for (const ext of ['.wav', '.mp3', '.ogg']) { const p = join(dir, 'Assets/PicoWorld/Resources/Narration', key + ext); if (existsSync(p)) return p }
+}
+
+// ---------------------------------------------------------------- the page: one sentence in, a world out; details edited afterwards
+
+const worldMdField = (dir: string, label: string): string | undefined => {
+  try { const m = new RegExp(`^\\*\\*${label}\\*\\*：(.*)$`, 'm').exec(readFileSync(join(dir, 'WORLD.md'), 'utf8')); const v = m?.[1].trim(); return v && !v.startsWith('（') ? v : undefined } catch { return undefined }
+}
+
+/** 一句话里取出课名、对象、一句话：「给初中生讲光合作用，植物怎样把光变成糖」→ 光合作用 / 初中生 / 植物怎样把光变成糖。 */
+export function parseIdea(text: string): { title: string; audience?: string; pitch?: string } {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim().replace(/[。.！!？?，,；;、\s]+$/, '')
+  if (!t) throw new Error('先写一句话：想让人走进去学什么')
+  let rest = t, audience: string | undefined
+  const who = /(?:给|面向|为)([^，,。；;：:\s]{1,12}?)(?:讲解|讲讲|讲一讲|讲|上一堂|上一节|上|介绍|解释|科普|看|学|做|准备|的)/.exec(t)
+    ?? /让([^，,。；;：:\s]{1,12}?)(?:走进|理解|明白|学会|知道|看懂|弄懂|体验|了解|认识|感受|亲手)/.exec(t)
+  if (who) { audience = who[1].replace(/^(一群|一些|我的|我们的)/, ''); rest = t.slice(who.index + who[0].length).replace(/^[\s，,：:]+/, '') || t }
+  rest = rest.replace(/^(我想|想|帮我)?(做|搭|讲|来)?(一堂|一节|一个)?(关于|有关)/, '').replace(/^(一堂|一节)/, '')
+  const parts = rest.split(/[，,。；;：:！!？?]|——|\s[-–—]\s/).map(x => x.trim()).filter(Boolean)
+  let title = (parts[0] ?? rest).replace(/(的课程?|这堂课|课程)$/, '').trim() || rest
+  if ([...title].length > 20) title = [...title].slice(0, 20).join('')
+  const pitch = parts.slice(1).join('，') || (t !== title ? rest : undefined)
+  return { title, ...(audience ? { audience } : {}), ...(pitch && pitch !== title ? { pitch } : {}) }
+}
+
+/** 课名 → 英文名（目录名）：汉字转拼音，其余留字母数字；重名时加序号。 */
+export function suggestSlug(o: Options, title: string): string {
+  let latin = ''
+  try {
+    latin = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "function run(a){ObjC.import('Foundation');return $.NSString.stringWithString(a[0]).stringByApplyingTransformReverse('Any-Latin; Latin-ASCII',false).js}", title], { timeout: 5000, encoding: 'utf8' })
+  } catch { latin = title }
+  const words = latin.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean)
+  let slug = ''
+  for (const w of words) { const n = slug ? `${slug}-${w}` : w; if (n.length > 28) break; slug = n }
+  if (!/^[a-z]/.test(slug)) slug = slug ? `w-${slug}` : ''
+  if (slug.length < 2) slug = `world-${Date.now().toString(36).slice(-5)}`
+  let out = slug
+  for (let i = 2; existsSync(join(o.worldsDir, out)); i++) out = `${slug}-${i}`
+  return out
+}
+
+/** 页面上的新建：只要一句话（或点示例），其余自动得出。 */
+export function createFromIdea(o: Options, a: { idea?: string; from?: (typeof EXAMPLE_IDS)[number] }) {
+  if (a.from === 'llm-lesson' && !a.idea?.trim()) return createWorld(o, { title: '走进大模型', slug: suggestSlug(o, 'llm lesson'), from: 'llm-lesson' })
+  const p = parseIdea(a.idea ?? '')
+  return createWorld(o, { ...p, slug: suggestSlug(o, p.title), from: a.from ?? 'starter' })
+}
+
+/** 列表上的卡片：封面用最近一次试玩的截图。 */
+export function worldCards(o: Options) {
+  const { worldsDir, worlds } = listWorlds(o)
+  return { worldsDir, worlds: worlds.map(w => {
+    const d = join(w.dir, 'Builds', 'autoplay')
+    const shots = existsSync(d) ? readdirSync(d).filter(n => n.endsWith('.png')).sort() : []
+    const cover = shots.find(n => /_ghost\.png$/.test(n)) ?? shots.find(n => !/_title\d+\.png$/.test(n)) ?? shots[0]
+    return { ...w, shots: shots.length, cover, pitch: w.pitch ?? worldMdField(w.dir, '一句话') }
+  }).sort((a, b) => String(b.created).localeCompare(String(a.created))) }
+}
+
+export interface UpdateArgs { title?: string; audience?: string; pitch?: string; slug?: string; packageId?: string }
+const edit = (p: string, f: (s: string) => string) => { if (!existsSync(p)) return; const s = readFileSync(p, 'utf8'), n = f(s); if (n !== s) writeFileSync(p, n) }
+const unityEsc = (s: string) => `"${[...s].map(c => c.charCodeAt(0) < 128 ? c : `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`).join('').replace(/"/g, '\\"')}"`
+
+/** 改世界的基本信息。课名、对象、一句话随时能改；英文名和包名牵动工程，只在还没在 Unity 里打开过时能改。 */
+export function updateWorld(o: Options, dir: string, a: UpdateArgs) {
+  const { dir: _d, ...w } = readWorld(dir)
+  const old = { ...w }
+  const text = (v: unknown, max: number) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max)
+  if (a.title !== undefined) { const t = text(a.title, 40); if (!t) throw new Error('课名不能空着'); w.title = t }
+  if (a.audience !== undefined) { const t = text(a.audience, 40); if (t) w.audience = t; else delete w.audience }
+  if (a.pitch !== undefined) { const t = text(a.pitch, 120); if (t) w.pitch = t; else delete w.pitch }
+  const slug = a.slug !== undefined ? String(a.slug).trim().toLowerCase() : w.slug
+  let packageId = a.packageId !== undefined ? String(a.packageId).trim() : w.packageId
+  if (slug !== w.slug && a.packageId === undefined && w.packageId === `com.picoworld.${w.slug.replace(/-/g, '')}`) packageId = `com.picoworld.${slug.replace(/-/g, '')}`
+  let target = dir
+  if (slug !== w.slug || packageId !== w.packageId) {
+    if (existsSync(join(dir, 'Library'))) throw new Error('这个世界已经在 Unity 里打开过，英文名和包名不能再改')
+    if ([...jobs.values()].some(j => j.cwd === dir && j.state === 'running')) throw new Error('有任务正在进行，等它结束再改')
+    if (!/^[a-z][a-z0-9-]{1,39}$/.test(slug)) throw new Error('英文名用小写字母、数字和连字符，字母开头，2–40 个字符')
+    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$/.test(packageId)) throw new Error(`包名 ${packageId} 不合规（如 com.yourname.lesson）`)
+    if (PROTECTED_PACKAGES.includes(packageId)) throw new Error(`包名 ${packageId} 是别的世界在用的，换一个`)
+    if (slug !== w.slug) {
+      if (basename(dir) !== w.slug) throw new Error('这个世界不在默认位置，英文名不能在这里改')
+      target = join(dirname(dir), slug)
+      if (existsSync(target)) throw new Error(`已经有一个叫 ${slug} 的世界`)
+    }
+  }
+  if (w.title !== old.title) {
+    edit(join(dir, 'Assets/PicoWorld/Scripts/Course/Course.cs'), s => s.replaceAll(JSON.stringify(old.title), JSON.stringify(w.title)))
+    edit(join(dir, 'ProjectSettings/ProjectSettings.asset'), s => s.replace(/^( {2}productName: ).*$/m, (_m, k) => k + unityEsc(w.title)))
+    edit(join(dir, 'WORLD.md'), s => s.replace(/^# .*$/m, l => l === `# ${old.title}` ? `# ${w.title}` : l))
+    edit(join(dir, 'SCRIPT.md'), s => s.replace(/^# .*$/m, l => l === `# 旁白脚本 · ${old.title}` ? `# 旁白脚本 · ${w.title}` : l))
+  }
+  if (a.audience !== undefined && w.audience && w.audience !== old.audience) edit(join(dir, 'WORLD.md'), s => s.replace(/^(\*\*对象\*\*：).*$/m, (_m, k) => k + w.audience))
+  if (a.pitch !== undefined && w.pitch && w.pitch !== old.pitch) edit(join(dir, 'WORLD.md'), s => s.replace(/^(\*\*一句话\*\*：).*$/m, (_m, k) => k + w.pitch))
+  if (packageId !== w.packageId) { edit(join(dir, 'ProjectSettings/ProjectSettings.asset'), s => s.replace(/^( {4}Android: ).*$/m, (_m, k) => k + packageId)); w.packageId = packageId }
+  w.slug = slug
+  writeFileSync(join(dir, 'world.json'), JSON.stringify(w, null, 2) + '\n')
+  if (target !== dir) renameSync(dir, target)
+  return { ...w, dir: target }
 }
