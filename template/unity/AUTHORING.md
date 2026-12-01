@@ -1,0 +1,82 @@
+# 怎么搭一个能走进去的世界
+
+这个工程是一堂在 PICO 头显里上的互动课：一章一章往下走，旁白引导，每一章的关键一步由观众的手完成。框架（`Assets/PicoWorld/Scripts/Core`、`Editor/WorldSetup.cs`、`tools/`）对所有课都一样；**一堂新课 = 新的章节代码（`Assets/PicoWorld/Scripts/Course/`）+ 新的台词表（`SCRIPT.md`）+ 旁白录音**。
+
+## 目录
+
+| 位置 | 是什么 | 改不改 |
+|---|---|---|
+| `WORLD.md` | 课纲：对象、声音、每章的动作和要讲清的事 | 先写它 |
+| `SCRIPT.md` | 台词表，每句旁白一行，唯一来源 | 写课时改 |
+| `Assets/PicoWorld/Scripts/Course/Course.cs` | 课名、章节顺序、远景里飘的句子 | 写课时改 |
+| `Assets/PicoWorld/Scripts/Course/Ch*.cs` | 每章一个类 | 写课时改 |
+| `Assets/PicoWorld/Resources/Narration/<key>.wav` | 每句旁白一个文件，名字就是台词的 key | 生成后放进来 |
+| `Assets/PicoWorld/Scripts/Core/` | 课程框架：Lesson、Art、手、可交互物、背景 | 一般不改 |
+| `Assets/PicoWorld/Editor/WorldSetup.cs` | 一键搭场景：材质、天空、字体烘焙、字幕材质、手、星尘、辉光 | 一般不改 |
+| `ART.md` | 美术规范（色板、字号、材质、动效、性能） | 照着用 |
+| `tools/` | 自动试玩、部署、旁白切分和响度、音效、环境声 | 一般不改 |
+| `world.json` | 课名、包名、旁白音色描述 | 生成时写好 |
+
+## 一章怎么写
+
+```csharp
+public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英文名会出现在章节标题卡上
+{
+    public override string Title => "归类";   // 标题卡上的大字
+
+    public override IEnumerator Play()      // 一个协程，读起来就像旁白脚本
+    {
+        // 1. 搭东西：都挂在 Root 下，章末整体淡出、销毁
+        var tile = Art.Tile(Root, "猫", new Vector3(0, -0.07f, L.reach), 0.08f, 0.08f, 0.035f);
+        yield return Art.Arrive(tile.transform);
+
+        // 2. 讲
+        yield return L.Say("c2_a", "意思相近的词，会被放到一起。");
+
+        // 3. 等手：完成前不往下讲；超过 12 秒没动，播一次简短的动作提示（示）
+        bool done = false;
+        var g = tile.gameObject.AddComponent<Grabbable>();
+        g.onRelease = _ => done = true;
+        yield return L.WaitFor(() => done, "c2_hint", "捏住“猫”，放到动物那一片。");
+
+        // 4. 接续
+        yield return L.Say("c2_b", "你凭语感完成的归类，模型是从文本里自己学出来的。");
+    }
+}
+```
+
+写完把类名加进 `Course.cs` 的 `Order`。
+
+### 能用的东西
+
+- **位置**：每章开始时以观众的头为原点、面向前方（`L.Origin`、`L.Facing`）。本地坐标 x 右、y 上、z 前。要碰的东西放在 `L.reach`（0.38 米，伸手可及），只看的东西放在 `L.read`（0.85 米）。要碰的东西别低于原点下 16 厘米：字幕卡挂在那下面。
+- **旁白**：`L.Say(key, 字幕)` 播 `Resources/Narration/<key>`，同时出字幕；没有录音时按字数等一段阅读时间，所以没配音也能先跑通。`L.SayAsync` 不等。`L.WaitFor(条件, hintKey, 提示)` 等手。
+- **字幕**：一句旁白按 。！？； 自动拆成几屏，一屏一句；句号和分号不显示，问号叹号保留。字幕写书面形式，口播写念法（数字、英文念成汉字），两者不同时在 SCRIPT.md 第三栏写口播。
+- **手**：`Hands.I.left / right`（指尖、捏合、张开的手掌、手腕转角、手掌速度），手部追踪优先，手柄扳机当捏。
+- **可交互物**（`Core/Interactables.cs`）：`Grabbable` 捏起来跟手、松开触发 `onRelease`；`Touchable` 指尖碰到触发 `onTouch`；`Dial` 捏住转腕，`value` 0..1。
+- **画面**（`Core/Art.cs`，规范见 `ART.md`）：`Art.Tile` 字牌、`Art.Plate` 圆角底板、`Art.Label` 文字、`Art.Rule` 细光线、`Art.Stroke` 连线、`Art.Slab` 圆角块；颜色只用色板（`Art.Slate`、`Art.Paper`、`Art.Amber`、`Art.Azure`…），发光只给细的东西（`Art.Lit`）；动效 `Art.Arrive`、`Art.Leave`、`Art.Tween`、`Art.Breath`。`Burst.Spawn` 一小撮光尘，`Wobble` 被戳时弹一下。
+- **音效**：`L.Sfx("snap" | "pop" | "whoosh" | "error" | "done", pitch, volume)`，文件在 `Resources/SFX`（`tools/make_sfx.py` 合成）。
+- **背景**：远景三圈很淡的句子来自 `Course.BackdropLines`；中景星尘、天空由 WorldSetup 生成。
+
+### 课的调性（这套框架默认的）
+
+- 像科普纪录片：旁白只陈述、引导视线和动作，平静克制；不打招呼、不提问卖萌、不拍手庆祝、不卡通。
+- 每一章的关键一步必须由手完成，**动作本身就是那个概念**（搬是归类，推是经过，拧是调参数）。不动手，旁白不往下讲。
+- 一屏只有一处琥珀色：“现在看这里 / 现在碰这里”。
+- 术语照讲，先用人话讲明白，再给名字。
+
+## 流程
+
+1. 写 `WORLD.md` 课纲、`SCRIPT.md` 台词表。
+2. 写章节代码，`Course.cs` 排顺序。
+3. `python3 tools/world.py check`：台词表、代码、录音三方核对（key 重复、字幕不一致、缺录音）。
+4. `tools/autoplay.sh`：在打开的 Unity 编辑器里自动试玩整堂课（等手的地方自动跳过，3 倍速，静音），每句旁白截一张图到 `Builds/autoplay/`，最后给出 `report.json` 和控制台错误。**看截图**：字幕有没有压住要碰的东西、东西是不是在伸手范围、一屏是不是只有一处琥珀。
+5. 配音：`python3 tools/world.py lines` 生成 `audio-src/lines.json` 和每章一份 Seed Audio 1.5 提示词（`audio-src/prompt_<章>.txt`）。每章一次生成整段（句间留两秒），第一章定下音色后，截一句做 `audio-src/voice_ref.wav`，后面每章都带它当参考音频，全程一个声音。生成会花积分，先问作者。
+6. 切分：`python3 tools/split_narration.py audio-src/ch<N>.wav <N>` 按停顿切成每句一个文件，用 whisper 核对念得对不对，并统一到 -16 LUFS（`tools/normalize_narration.py`）。
+7. `tools/deploy.sh`：编译 → 搭场景 → 打包 → 装进头显 → 启动。头显要开发者模式、USB 连上、`adb devices` 能看到；每次启动在头显里确认一下安全边界。
+
+## 坑
+
+- 字体是一张静态图集，只含脚本里出现过的字（WorldSetup 每次扫描 `Scripts/` 重烤）。字幕、标签里用到的字必须写在脚本里，从外部文件读进来的字会显示成方块。
+- 字幕材质、底板材质是 WorldSetup 生成的 Resources 资源；改了 Shader 后重跑 WorldSetup。
+- 改完代码先 `unity recompile`；编辑器正在 Play 时别改代码。
