@@ -247,7 +247,7 @@ export async function devices() {
   const adb = (await which('adb')) ?? (existsSync(unityAdb()) ? unityAdb() : undefined)
   if (!adb) return { adb: undefined, devices: [] }
   const s = await out(adb, ['devices', '-l']) ?? ''
-  return { adb, devices: s.split('\n').slice(1).filter(l => l.trim()).map(l => { const [serial, state, ...rest] = l.trim().split(/\s+/); return { serial, state, info: rest.join(' ') } }) }
+  return { adb, devices: s.split('\n').slice(1).filter(l => l.trim()).map(l => { const [serial, state] = l.trim().split(/\s+/); return { serial, state } }) }   // adb's model/product fields are left out on purpose
 }
 
 // ---------------------------------------------------------------- script and voice
@@ -302,3 +302,21 @@ export async function makeSfx(o: Options, dir: string) {
 }
 
 export function exists(p: string) { try { statSync(p); return true } catch { return false } }
+
+export async function scriptStatus(o: Options, dir: string) {
+  const r = await py(o, dir, ['tools/world.py', 'status'])
+  return r.ok ? asJson(r.stdout) : { error: r.stderr.trim().slice(-800) }
+}
+
+/** Everything the page shows for one world. */
+export async function worldView(o: Options, dir: string) {
+  const [check, script, editor] = await Promise.all([py(o, dir, ['tools/world.py', 'check']).then(r => asJson(r.stdout)), scriptStatus(o, dir), editorFor(dir)])
+  const w = readWorld(dir)
+  const apk = join(dir, 'Builds', `${w.slug}.apk`)
+  return { world: w, check, script, editor, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
+    running: [...jobs.values()].filter(j => j.cwd === dir && j.state === 'running').map(j => ({ id: j.id, title: j.title })) }
+}
+
+export function narrationFile(dir: string, key: string): string | undefined {
+  for (const ext of ['.wav', '.mp3', '.ogg']) { const p = join(dir, 'Assets/PicoWorld/Resources/Narration', key + ext); if (existsSync(p)) return p }
+}

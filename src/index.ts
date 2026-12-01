@@ -1,8 +1,17 @@
 /** dsh-pico-lab：PICO Lab（PICO 世界工坊）。Agent 用 pico_world_* 工具从模板搭一堂能走进去的互动课，装依赖、试玩、配音、装进头显。 */
+import { execFile } from 'node:child_process'
+import { createReadStream, statSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { extname, join, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import * as core from './core.ts'
 import { defaults } from './core.ts'
 import { createTools, failure, GUIDE } from './tools.ts'
+
+const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg' }
+function send(res: ServerResponse, status: number, v: unknown) { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)) }
+async function body(req: IncomingMessage) { const c: Buffer[] = []; let n = 0; for await (const b of req) { n += (b as Buffer).length; if (n > 1 << 20) throw new Error('太大'); c.push(b as Buffer) } return JSON.parse(Buffer.concat(c).toString('utf8') || '{}') }
 
 export const name = 'dsh-pico-lab'
 export interface Config { worldsDir: string; dataDir: string; confirm: boolean }
@@ -13,8 +22,48 @@ export const Config: z<Config> = z.object({
   confirm: z.boolean().default(true).description('安装软件、往头显装世界前先问我。'),
 })
 
+export const inject = ['webServer']
+
 export function apply(ctx: Context, config: Config): void {
-  const tools = createTools({ worldsDir: config.worldsDir, dataDir: config.dataDir })
+  const o = { worldsDir: config.worldsDir, dataDir: config.dataDir }
+  const tools = createTools(o)
+  let deps: { at: number; v: any } | undefined
+  const depsNow = async (fresh = false) => { if (fresh || !deps || Date.now() - deps.at > 60_000) deps = { at: Date.now(), v: await core.checkDeps(o) }; return deps.v }
+
+  // the page: GET reads, POST (with a custom header other sites cannot send) acts
+  const handler = async (req: IncomingMessage, res: ServerResponse) => {
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes((req.headers.host ?? '').replace(/:\d+$/, ''))) return send(res, 403, { error: '只能本机访问' })
+    const url = new URL(req.url ?? '/', 'http://x'), route = url.pathname.replace(/^\/pico-lab\/?/, ''), q = url.searchParams
+    try {
+      if (req.method === 'GET') {
+        if (route === 'api/state') return send(res, 200, { deps: await depsNow(q.get('fresh') === '1'), ...core.listWorlds(o), headsets: (await core.devices()).devices, jobs: await core.waitJobs(undefined, 0, 12) })
+        if (route === 'api/world') return send(res, 200, await core.worldView(o, core.resolveWorld(o, q.get('slug') ?? '')))
+        if (route === 'api/jobs') return send(res, 200, { jobs: await core.waitJobs(q.get('ids')?.split(',').filter(Boolean), 0, Number(q.get('lines') ?? 60)) })
+        if (route === 'file') {
+          // only screenshots and narration inside a world
+          const dir = core.resolveWorld(o, q.get('slug') ?? '')
+          const p = q.get('line') ? core.narrationFile(dir, q.get('line')!) : resolve(dir, 'Builds/autoplay', q.get('shot') ?? '')
+          if (!p || !p.startsWith(resolve(dir) + sep) || !TYPES[extname(p)]) return send(res, 404, { error: '没有这个文件' })
+          const size = statSync(p).size
+          res.writeHead(200, { 'content-type': TYPES[extname(p)], 'content-length': size, 'cache-control': 'no-cache' }); createReadStream(p).pipe(res); return
+        }
+      }
+      if (req.method !== 'POST' || req.headers['x-pico-lab'] !== '1') return send(res, 403, { error: '不允许' })
+      const b = await body(req)
+      const job = (j: core.Job) => send(res, 200, { job: j.id, title: j.title })
+      if (route === 'api/install') { deps = undefined; return job(await core.installDep(o, String(b.dep))) }
+      if (route === 'api/create') return send(res, 200, core.createWorld(o, b))
+      const dir = core.resolveWorld(o, String(b.slug ?? ''))
+      if (route === 'api/open') { const e = await core.editorFor(dir); return e ? send(res, 200, { open: true }) : job(core.openWorld(o, dir)) }
+      if (route === 'api/autoplay') { if (!(await core.editorFor(dir))) throw new Error('先在 Unity 里打开这个世界'); return job(core.autoplay(o, dir, 1500)) }
+      if (route === 'api/deploy') { if (!(await core.editorFor(dir))) throw new Error('先在 Unity 里打开这个世界'); return job(core.deploy(o, dir, !!b.buildOnly, b.serial)) }
+      if (route === 'api/prompts') return send(res, 200, await core.voicePrompts(o, dir))
+      if (route === 'api/reveal') { execFile('/usr/bin/open', ['-R', join(dir, String(b.path ?? 'world.json'))]); return send(res, 200, {}) }
+      send(res, 404, { error: '没有这个地址' })
+    } catch (e) { send(res, 400, failure(e)) }
+  }
+  ctx.effect(() => (ctx as any).webServer.register({ kind: 'prefix', path: '/pico-lab', handler }), 'dsh-pico-lab: api')
+
   ctx.inject(['tools'], (c: any) => {
     for (const t of tools) c.effect(() => c.tools.register({
       name: t.name, description: t.description, parameters: t.parameters,
