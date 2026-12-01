@@ -2,7 +2,7 @@ import { defineConfig } from 'tsdown'
 
 export default defineConfig([
   {
-    name: 'dsh-pico-world/host',
+    name: 'dsh-pico-lab/host',
     entry: { index: 'src/index.ts', cli: 'src/cli.ts' },
     outDir: 'lib',
     format: 'esm',

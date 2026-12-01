@@ -1,4 +1,4 @@
-# PICO 世界工坊（dsh-pico-world）
+# PICO Lab · PICO 世界工坊（dsh-pico-lab）
 
 DeepSeek Harness 插件：在对话里一句话搭出一个**能走进去的世界**——在 PICO 头显里上的一堂十分钟互动课，然后装进头显。
 
@@ -8,7 +8,7 @@ DeepSeek Harness 插件：在对话里一句话搭出一个**能走进去的世�
 
 ## 装
 
-DSH 里 **插件 → 安装第三方插件**，填 `dsh-pico-world`（还没发布到 npm 时用本地路径 link）。装好后直接在对话里说：
+DSH 里 **插件 → 安装第三方插件**，填 `dsh-pico-lab`（还没发布到 npm 时用本地路径 link）。装好后直接在对话里说：
 
 > 帮我做一堂能在 PICO 头显里上的互动课，讲光合作用，给初中生。
 
@@ -48,7 +48,7 @@ Agent 会：查依赖、缺什么引导装什么 → 从模板生成 Unity 工�
 | `pico_world_deploy` | 打 APK、装进头显、启动 |
 | `pico_world_jobs` | 看后台任务（安装、打开、试玩、打包） |
 
-命令行（给 Claude Code / Codex 用）：`node bin/cli.mjs <工具> '<JSON>'`，如 `node bin/cli.mjs create '{"title":"光合作用","slug":"photosynthesis"}'`。
+命令行（给 Claude Code / Codex 用）：`pico-lab <工具> '<JSON>'`（或 `node bin/cli.mjs`），如 `node bin/cli.mjs create '{"title":"光合作用","slug":"photosynthesis"}'`。
 
 ## 世界长什么样
 

@@ -6,7 +6,7 @@ const [cmd, raw] = process.argv.slice(2)
 const o = { ...defaults(), ...(process.env.PICO_WORLDS_DIR ? { worldsDir: process.env.PICO_WORLDS_DIR } : {}), ...(process.env.PICO_WORLD_DATA ? { dataDir: process.env.PICO_WORLD_DATA } : {}) }
 const tools = createTools(o)
 if (!cmd || cmd === 'help') {
-  console.log(GUIDE + '\n\n用法：pico-world <工具> [JSON]\n' + tools.map(t => `  ${t.name.replace('pico_world_', '')}  ${t.description.split('。')[0]}`).join('\n'))
+  console.log(GUIDE + '\n\n用法：pico-lab <工具> [JSON]\n' + tools.map(t => `  ${t.name.replace('pico_world_', '')}  ${t.description.split('。')[0]}`).join('\n'))
   process.exit(0)
 }
 const t = tools.find(x => x.name === cmd || x.name === `pico_world_${cmd}`)

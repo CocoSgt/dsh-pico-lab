@@ -16,7 +16,7 @@ export const HOME = homedir()
 export const PROTECTED_PACKAGES = ['com.cyberzen.llmworld']
 
 export interface Options { worldsDir: string; dataDir: string }
-export const defaults = (): Options => ({ worldsDir: join(HOME, 'PICO-Worlds'), dataDir: join(HOME, '.dsh', 'pico-world') })
+export const defaults = (): Options => ({ worldsDir: join(HOME, 'PICO-Worlds'), dataDir: join(HOME, '.dsh', 'pico-lab') })
 
 // ---------------------------------------------------------------- helpers
 

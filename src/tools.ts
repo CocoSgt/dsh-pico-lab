@@ -2,7 +2,7 @@
 import * as core from './core.ts'
 import type { Options } from './core.ts'
 
-export const GUIDE = `PICO 世界工坊：用一套现成框架搭“能走进去的世界”——在 PICO 头显里上的一堂十分钟互动课（Unity ${core.UNITY_VERSION} + PICO XR SDK），一章一章往下走，纪录片式旁白引导，每章关键一步由观众的手完成（碰、捏、搬、推、拧），然后装进头显。自带示例《走进大模型》（11 章，给大学文科生讲大模型原理）。
+export const GUIDE = `PICO Lab（PICO 世界工坊）：用一套现成框架搭“能走进去的世界”——在 PICO 头显里上的一堂十分钟互动课（Unity ${core.UNITY_VERSION} + PICO XR SDK），一章一章往下走，纪录片式旁白引导，每章关键一步由观众的手完成（碰、捏、搬、推、拧），然后装进头显。自带示例《走进大模型》（11 章，给大学文科生讲大模型原理）。
 流程：
 1. pico_world_setup 查依赖；缺的按 next 一个个装（action=install，每次装都会问用户）。Homebrew、git 命令行工具、Unity 账号和许可要用户自己做：把 manual 原样告诉用户。
 2. pico_world_create 从模板生成一个世界（from=starter 是两章起步课，from=llm-lesson 是完整示例）。slug 用英文。

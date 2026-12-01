@@ -2,7 +2,7 @@
 """
 Build template/ and examples/ from the source Unity project (read-only; nothing in it is changed).
 
-  python3 scripts/extract-template.py [/path/to/llm-world]
+  python3 scripts/extract-template.py /path/to/llm-world --force
 
 template/unity   = a PICO XR Unity project skeleton + the lesson framework (Assets/PicoWorld) + tools/
 examples/llm-lesson = the course 《走进大模型》: chapters, script, lines, narration (mp3), voice reference
@@ -17,7 +17,7 @@ import json, re, shutil, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = Path(next((a for a in sys.argv[1:] if not a.startswith("--")), None) or "/Users/admin/Documents/Codex/pico-worlds/llm-world")
+SRC = Path(next((a for a in sys.argv[1:] if not a.startswith("--")), None) or sys.exit("usage: extract-template.py /path/to/source-unity-project [--force]"))
 T = ROOT / "template/unity"
 EX = ROOT / "examples/llm-lesson"
 

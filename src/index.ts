@@ -1,10 +1,10 @@
-/** dsh-pico-world：PICO 世界工坊。Agent 用 pico_world_* 工具从模板搭一堂能走进去的互动课，装依赖、试玩、配音、装进头显。 */
+/** dsh-pico-lab：PICO Lab（PICO 世界工坊）。Agent 用 pico_world_* 工具从模板搭一堂能走进去的互动课，装依赖、试玩、配音、装进头显。 */
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defaults } from './core.ts'
 import { createTools, failure, GUIDE } from './tools.ts'
 
-export const name = 'dsh-pico-world'
+export const name = 'dsh-pico-lab'
 export interface Config { worldsDir: string; dataDir: string; confirm: boolean }
 const d = defaults()
 export const Config: z<Config> = z.object({
@@ -30,7 +30,7 @@ export function apply(ctx: Context, config: Config): void {
         return JSON.parse(JSON.stringify(await t.execute(args ?? {}).catch(failure)))
       },
       presentCall: () => ({ card: 'generic', title: t.title, kind: t.kind }),
-    }), `dsh-pico-world: tool ${t.name}`)
+    }), `dsh-pico-lab: tool ${t.name}`)
   })
-  ctx.inject(['systemPrompt'], (c: any) => { c.effect(() => c.systemPrompt.context({ name: 'pico-world:guide', order: 174, text: () => GUIDE }), 'dsh-pico-world: system prompt') })
+  ctx.inject(['systemPrompt'], (c: any) => { c.effect(() => c.systemPrompt.context({ name: 'pico-lab:guide', order: 174, text: () => GUIDE }), 'dsh-pico-lab: system prompt') })
 }
