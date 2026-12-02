@@ -585,10 +585,12 @@ function Desk({ slug, s, w, load, err, setFast, envOpen, side, setSide, renamed 
   useEffect(() => {
     const due = st.step === 'deploy' ? shipOn : (st.step === 'open' || st.step === 'play') && autoOn
     if (!due || job) return
+    // the Agent is still writing: playing or packing a half-written lesson is wasted (Unity is fine to get ready meanwhile)
+    if ((st.step === 'play' || st.step === 'deploy') && (chat.running || chat.sending)) return
     const token = `${st.step}:${st.ship}:${st.changedAt}:${st.playedAt}:${w.editor ? 1 : 0}:${(w.ship?.heads ?? []).join()}`
     if (fired.current === token) return
     fired.current = token; void act('advance', { ship: shipOn })
-  }, [autoOn, shipOn, !!job, st.step, st.ship, st.changedAt, st.playedAt, !!w.editor, (w.ship?.heads ?? []).join()])
+  }, [autoOn, shipOn, !!job, st.step, st.ship, st.changedAt, st.playedAt, !!w.editor, (w.ship?.heads ?? []).join(), chat.running || chat.sending])
 
   const e = envOf(s), lines = (w.script?.chapters ?? []).flatMap((c: any) => c.lines), voiced = lines.filter((l: any) => l.audio).length, voicedAll = lines.length > 0 && voiced === lines.length
   const ship = w.ship ?? {}, heads = (ship.heads ?? []) as string[], ap = w.autoplay ?? {}
