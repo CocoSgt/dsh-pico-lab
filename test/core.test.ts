@@ -24,7 +24,7 @@ test('starter world: placeholders filled, script and code agree', async () => {
   assert.doesNotMatch(ps, /__[A-Z_]+__/)
   const cs = readFileSync(join(w.dir, 'Assets/PicoWorld/Scripts/Course/Course.cs'), 'utf8')
   assert.match(cs, /Title = "光合作用"/)
-  assert.match(cs, /Theme = Theme\.Nature;/)   // the background follows the subject, not the night sky by default
+  assert.match(cs, /Look = Look\.Of\(Theme\.Nature\);/)   // the background follows the subject, not the night sky by default
   assert.doesNotMatch(cs, /__[A-Z_]+__/)
   assert.ok(!existsSync(join(w.dir, 'Assets/PicoWorld/Scripts/Course/Ch0Touch.cs')))   // no lesson on how to use the hands
   assert.match(readFileSync(join(w.dir, 'WORLD.md'), 'utf8'), /初中生/)

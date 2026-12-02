@@ -5,8 +5,8 @@ namespace PicoWorld
     {
         public const string Title = "走进大模型";
 
-        /// <summary>The look of the space around the viewer (Core/Theme.cs). Being inside language: the night sky.</summary>
-        public static readonly Theme Theme = Theme.Night;
+        /// <summary>The background (Core/Theme.cs, ART.md §6.1). Being inside language: the night sky of far sentences.</summary>
+        public static readonly Look Look = Look.Night;
 
         public static readonly string[] Order =
         {

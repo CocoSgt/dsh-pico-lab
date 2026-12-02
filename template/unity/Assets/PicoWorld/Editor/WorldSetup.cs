@@ -27,11 +27,11 @@ namespace PicoWorld.EditorTools
             SubtitleMaterial();
 
             var scene = EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
-            // The sky of the course's theme (Course.Theme, Core/Theme.cs, ART.md §6): a dithered gradient with
+            // The sky of the course's own look (Course.Look, else its Theme; Core/Theme.cs, ART.md §6): a dithered gradient with
             // an up and a down, plus the theme's one motif. Ambient is a three-colour gradient and the one light
             // shines straight down, so shading looks the same whichever way the viewer happens to face when a
             // chapter is laid out. Fog (where a theme has it) starts beyond the mid layer: it only softens the far one.
-            var look = Look.Of(Course.Theme);
+            var look = Look.Current;
             var sky = AssetDatabase.LoadAssetAtPath<Material>("Assets/PicoWorld/WorldSky.mat");
             RenderSettings.skybox = sky;
             RenderSettings.ambientMode = AmbientMode.Trilight;
@@ -173,7 +173,7 @@ namespace PicoWorld.EditorTools
             var skyShader = Shader.Find("PicoWorld/Sky");
             if (skyShader != null)
             {
-                var look = Look.Of(Course.Theme);   // every number is in Core/Theme.cs
+                var look = Look.Current;   // every number is in Course.Look / Core/Theme.cs
                 var sky = LoadOrCreate("Assets/PicoWorld/WorldSky.mat", skyShader);
                 sky.SetColor("_Zenith", look.zenith);
                 sky.SetColor("_Horizon", look.horizon);
@@ -392,68 +392,8 @@ namespace PicoWorld.EditorTools
         static void BuildStars(GameObject go, Look look)
         {
             if (look.motes == Motes.None) return;
-            var ps = go.AddComponent<ParticleSystem>();
-            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            var main = ps.main;
-            main.loop = true;
-            main.prewarm = true;
-            main.playOnAwake = true;
-            main.duration = 30f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(look.moteLife.x, look.moteLife.y);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.006f, 0.03f);
-            main.startSize = new ParticleSystem.MinMaxCurve(look.moteSize.x, look.moteSize.y);
-            main.startColor = new ParticleSystem.MinMaxGradient(look.moteA, look.moteB);
-            main.maxParticles = look.moteMax;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            var em = ps.emission;
-            em.rateOverTime = look.moteRate;
-            var shape = ps.shape;
-            shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 11f;
-            shape.radiusThickness = 0.72f;
-            shape.randomDirectionAmount = 1f;
-            if (look.motes == Motes.Fireflies) shape.scale = new Vector3(1f, 0.45f, 1f);   // low, over the grass
-            if (look.moteRise != 0f)
-            {
-                var vel = ps.velocityOverLifetime;
-                vel.enabled = true;
-                vel.space = ParticleSystemSimulationSpace.World;
-                // all three axes in the same mode (two constants), or Unity rejects the curves
-                vel.x = new ParticleSystem.MinMaxCurve(-0.004f, 0.004f);
-                vel.y = new ParticleSystem.MinMaxCurve(look.moteRise * 0.6f, look.moteRise * 1.4f);
-                vel.z = new ParticleSystem.MinMaxCurve(-0.004f, 0.004f);
-            }
-            if (look.moteWander > 0f)
-            {
-                var noise = ps.noise;
-                noise.enabled = true;
-                noise.strength = look.moteWander;
-                noise.frequency = 0.25f;
-                noise.scrollSpeed = 0.04f;
-                noise.octaveCount = 1;
-                noise.quality = ParticleSystemNoiseQuality.Low;
-            }
-            var col = ps.colorOverLifetime;
-            col.enabled = true;
-            var g = new Gradient();
-            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
-                look.motes == Motes.Fireflies
-                    ? new[]   // fireflies glow up and down a few times in their life, slowly
-                    {
-                        new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.15f), new GradientAlphaKey(0.15f, 0.32f),
-                        new GradientAlphaKey(0.9f, 0.5f), new GradientAlphaKey(0.1f, 0.68f), new GradientAlphaKey(1f, 0.84f), new GradientAlphaKey(0f, 1f),
-                    }
-                    : new[]
-                    {
-                        new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.18f), new GradientAlphaKey(0.45f, 0.5f),
-                        new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f),
-                    });
-            col.color = g;
+            Vista.Configure(go.AddComponent<ParticleSystem>(), look.MoteStyle());
             go.transform.position = new Vector3(0, look.motes == Motes.Fireflies ? 1.0f : 1.5f, 0);
-            var r = go.GetComponent<ParticleSystemRenderer>();
-            r.sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(ResDir + "/WorldSpark.mat");
-            r.shadowCastingMode = ShadowCastingMode.Off;
-            r.receiveShadows = false;
         }
 
         static void BuildVolume(GameObject go)

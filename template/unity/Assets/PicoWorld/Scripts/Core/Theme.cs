@@ -1,10 +1,13 @@
+using System;
+using System.Reflection;
 using UnityEngine;
 
 namespace PicoWorld
 {
     /// <summary>
-    /// The space around the viewer (ART.md §6 “主题背景”). Each lesson picks one in Course.cs:
-    /// <c>public static readonly Theme Theme = Theme.Nature;</c>
+    /// Five ready-made looks for the space around the viewer (ART.md §6.1). They are starting points: a lesson
+    /// designs its own background — <c>Look.Of(Theme.Nature).With(l => …)</c> in Course.cs, plus its own far layer
+    /// in a Scenery class (Vista.cs).
     /// </summary>
     public enum Theme
     {
@@ -26,12 +29,14 @@ namespace PicoWorld
     /// <summary>The middle layer (3–11 m): what drifts between the viewer and the far layer.</summary>
     public enum Motes { None, Dust, Fireflies, Chalk, Snow }
 
-    /// <summary>The far layer (Backdrop.cs).</summary>
-    public enum Far { Sentences, Land, Drawings, Boards, Deep }
+    /// <summary>The theme's own far layer (Backdrop.cs). None: only what the course's Scenery builds.</summary>
+    public enum Far { Sentences, Land, Drawings, Boards, Deep, None }
 
     /// <summary>
-    /// Every number a theme sets, in one place. WorldSetup reads it when it builds the scene (sky material,
-    /// ambient light, fog, mid-layer particles); Backdrop reads it at run time (far layer).
+    /// Every number of a background, in one place. A course sets its own in Course.cs:
+    /// <code>public static readonly Look Look = Look.Nature.With(l => { l.horizon = …; l.motes = Motes.None; });</code>
+    /// or <c>new Look { … }</c>. WorldSetup reads it when it builds the scene (sky material, ambient light, fog,
+    /// mid-layer particles), so a change needs the scene rebuilt; Backdrop reads it at run time (far layer).
     /// All themes stay dark and mid-to-low in brightness, so Paper text, Amber highlights and Slate tiles read
     /// the same on every one of them: nothing in the background ever gets above a third of a foreground label.
     /// Colours are sRGB.
@@ -68,6 +73,49 @@ namespace PicoWorld
         // far layer (Backdrop.cs)
         public Far far;
         public Color farA, farB;              // Land: (unused) / tree line. Deep: far rocks / near rocks. Drawings: lines / numbers. Boards: board / chalk
+
+        /// <summary>A copy, so a course can start from a ready-made look without changing it.</summary>
+        public Look Copy() => (Look)MemberwiseClone();
+
+        /// <summary>A copy with some changes: <c>Look.Nature.With(l => { l.zenith = …; })</c>.</summary>
+        public Look With(Action<Look> change)
+        {
+            var l = Copy();
+            change?.Invoke(l);
+            return l;
+        }
+
+        /// <summary>The middle layer as a mote style (Vista.Motes / Vista.Configure).</summary>
+        public MoteStyle MoteStyle() => new MoteStyle
+        {
+            a = moteA, b = moteB, max = moteMax, rate = moteRate, size = moteSize, life = moteLife,
+            rise = moteRise, wander = moteWander, blink = motes == Motes.Fireflies, flatten = motes == Motes.Fireflies ? 0.45f : 1f,
+        };
+
+        /// <summary>
+        /// The course's look: Course.Look if the course has one, else Look.Of(Course.Theme), else Night (worlds made
+        /// before themes). Read by reflection so a Course.cs of any age compiles.
+        /// </summary>
+        public static Look Current
+        {
+            get
+            {
+                var course = typeof(Look).Assembly.GetType("PicoWorld.Course");
+                if (course == null) return Night;
+                const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                if (Read(course, "Look", F) is Look look) return look;
+                if (Read(course, "Theme", F) is Theme theme) return Of(theme);
+                return Night;
+            }
+        }
+
+        static object Read(Type t, string name, BindingFlags f)
+        {
+            var field = t.GetField(name, f);
+            if (field != null) return field.GetValue(null);
+            var prop = t.GetProperty(name, f);
+            return prop != null ? prop.GetValue(null) : null;
+        }
 
         public static Look Of(Theme t) => t switch
         {

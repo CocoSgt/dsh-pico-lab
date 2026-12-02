@@ -60,6 +60,15 @@ namespace PicoWorld
         /// sound is muted, and every narration line saves a screenshot to Builds/autoplay/.
         /// </summary>
         public static bool Autopilot { get; private set; }
+
+        /// <summary>
+        /// Raised as each chapter starts, while the view is still dark: (index in Course.Order, class name).
+        /// Backdrop forwards it to the course's Scenery.OnChapter, so the background can follow the lesson.
+        /// </summary>
+        public static event Action<int, string> ChapterStarted;
+
+        /// <summary>Index in Course.Order of the chapter playing now (−1 before the first).</summary>
+        public static int ChapterIndex { get; private set; } = -1;
         float _autoStart;
 
         // ---------------- autopilot report (Builds/autoplay/report.json) ----------------
@@ -130,6 +139,9 @@ namespace PicoWorld
                 ch.L = this;
                 ch.Root = root;
                 Debug.Log($"[PicoWorld] chapter {i}: {ch.Title} at {Time.time:F1}s");
+                ChapterIndex = i;
+                try { ChapterStarted?.Invoke(i, order[i]); }
+                catch (Exception e) { Debug.LogException(e); }   // a background mistake must not stop the lesson
                 _report.chapters.Add(new ChapterEntry { index = i, type = order[i], title = ch.Title, start = Time.time });
                 if (ch.Prelude) StartCoroutine(Veil(0f, 1.4f));   // the opening simply comes up out of the dark
                 else

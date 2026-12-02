@@ -84,7 +84,7 @@
 
 ## 6. 背景与空间
 
-**下面写的是默认主题 Night（夜空）。** 其他四种主题见 §6.1，层次和规矩相同，只是每层换成贴题的东西。
+**背景为每堂课专门设计（§6.1）。** 下面写的是《走进大模型》的背景：现成的 Night（夜空）。每堂新课都按自己的题材做一个，层次和规矩与这里相同。
 
 **背景是“夜里的语料”。** 大模型的宇宙就是它读过的文字，所以阅览室窗外的夜空不是星星，是极远处的句子。第 0 章从身边流过的那条字的河，退远以后就是这片天。背景只有质感，没有内容：全部压暗、低对比，任何一处都不超过前景标签亮度的三分之一，不起辉。
 
@@ -101,7 +101,7 @@
 规矩：
 - 背景的运动只有“缓转、漂、呼吸”三种，都慢到要盯着看才发现；没有快闪、没有流星、没有朝观众来或离观众去的运动（防晕）。
 - 背景里不出现琥珀；暖色只在雾带最浓处有一点，饱和度很低。
-- 调强弱只动 `Core/Theme.cs` 里该主题的 `haze`、`stars`、`turn`、`motifAmount`（`WorldSetup` 把它们写进 `WorldSky.mat`），和 `Backdrop.Rings` 里的 alpha；不要给背景加新的种类。
+- 调强弱只动这堂课 `Look` 的 `haze`、`stars`、`turn`、`motifAmount`（`WorldSetup` 把它们写进 `WorldSky.mat`），和 `Backdrop.Rings` 里的 alpha。
 - 三个固定的深度层，全片不变：
   - **手边层**（`L.Reach`，约 0.38 m，略低于视线）：要碰的东西。距离不动。
   - **阅读层**（`L.ReadAt`，约 0.85 m，略高于视线）：只读的标题、图注、图表。
@@ -109,32 +109,156 @@
 - 手边层的东西不往下长过本章原点下方 16 cm（约 23°，再往下就是字幕）。需要更多空间就往两侧和上方长。字幕画在最上层，一旦盖住更近的物体，头显里就是“远的东西挡住近的东西”，眼睛会不舒服，所以靠错开，不靠透明。
 - 例外只有一处：第 9 章的损失地形必须又低又宽，从地形出现起字幕改挂在地形上方（`L.SubtitleDrop = 0.17f`，每章开始自动复位）。其他章不要用这个开关。
 
-### 6.1 主题背景
+### 6.1 背景为每堂课专门设计
 
-背景跟着课的题材走：讲四季就站在黄昏的原野上，讲机械就站在一张蓝图里。五种主题共用同一套三层结构（天空 → 远景层 → 中景微粒）和 §6 的全部规矩：偏暗、低对比、远景不超过前景标签亮度的三分之一、不起辉、不出现琥珀、只有“缓转、漂、呼吸”三种运动。所以前景的纸白字、琥珀高亮、石墨字牌在哪种主题上都一样清楚，章节代码不用为主题改颜色。
+背景是这堂课所在的地方：讲四季，就站在一片原野上，看一棵树一季一季地变；讲杠杆，就站在一张巨大的工程图里；讲鲸鱼，就浮在海里。**每做一堂新课，都要给它专门做一个背景，不是从现成的几种里挑一个。** 现成的五种（Night / Nature / Blueprint / Chalkboard / Ocean）只是起点和参考。
 
-**怎么选**：在 `Course.cs` 写一行
+所有背景共用同一套三层结构（天空 → 远景层 → 中景微粒）和 §6 的规矩：偏暗、低对比、远景不超过前景标签亮度的三分之一、不起辉、不出现琥珀、只有“缓转、漂、呼吸”三种运动。守住这些，前景的纸白字、琥珀高亮、石墨字牌在什么背景上都一样清楚，章节代码不用为背景改颜色。
+
+**做法，三步：**
+
+1. **先想一个场景。** 从课的题材出发，问“这门课的东西平时待在哪儿”：一句话写下来，比如“黄昏的原野中间一棵大树，天上有太阳走过的弧线，远处有山”。再想它要不要随课变：讲到冬天原野变白，讲到夜里月亮升起。
+2. **用 `Look` 调天空、光、雾和粒子**（`Course.cs`）。从最接近的现成样子复制一份再改：
+   ```csharp
+   public static readonly Look Look = Look.Nature.With(l => { l.horizon = new Color(0.12f, 0.11f, 0.12f); l.motes = Motes.None; });
+   ```
+   也可以完全 `new Look { … }`。`Look` 的字段（全部 sRGB，见 `Core/Theme.cs`）：
+   - 天空：`zenith` / `horizon` / `nadir` 三段渐变，`exponent` 过渡快慢；`cool` / `warm` 雾带颜色、`haze` 雾带浓淡、`stars` 远点多少、`turn` 缓转速度；`motif` 天空母题（`None`、`Ridge` 远山加近处地面、`Grid` 经纬网格、`Shafts` 水面微光加光带），`motifA` / `motifB` 母题的两种颜色（Ridge：远山 / 近处地面），`motifAmount` 强弱，`sun` Ridge 的低处余光方向。
+   - 光：`ambientSky` / `ambientEquator` / `ambientGround` 三色环境光，`light` 顶光颜色，`fog` / `fogStart` / `fogEnd` 线性雾（雾色 = `horizon`，从 10 m 以外才开始）。
+   - 中景：`motes`（`None`、`Dust`、`Fireflies`、`Chalk`、`Snow`）和 `moteA` / `moteB` 颜色、`moteMax` 数量、`moteSize`、`moteLife`、`moteRise` 上升速度（负数是下落）、`moteWander` 飘动。要随课变的粒子在 Scenery 里用 `Vista.Motes` 自己做，这里写 `Motes.None`。
+   - 远景：`far` 现成的远景层（`Sentences`、`Land`、`Drawings`、`Boards`、`Deep`），只用自己的写 `Far.None`。
+   这些在搭场景（`WorldSetup.Run`）时写进场景，改完要重新搭场景。没有 `Look` 只有旧写法 `Theme` 的课，按 `Look.Of(Theme)` 处理；两个都没有就是 Night。
+3. **用 `Scenery` 搭远景**（`Scripts/Course/Scenery.cs`）。写一个 `public static class Scenery`，里面 `public static void Build(Transform root)` 在开场时调用一次（在现成远景层之后），可选的 `public static void OnChapter(int index)` 在每章开始、画面还暗着时调用（`index` 是 `Course.Order` 里的序号，开场是 0）。用 `Core/Vista.cs` 里的积木拼，不用自己写网格代码：
+
+| 积木 | 做什么 |
+|---|---|
+| `Vista.Silhouette(距离, 高度轮廓, 颜色)` | 一圈剪影。轮廓：`Vista.Hills`（缓丘）、`Vista.Mountains`（山）、`Vista.Trees`（树线，成片的圆冠和尖杉，中间有空地）、`Vista.Skyline`（楼群）；`Vista.Max` 取几种的高者，`Vista.Only` 只留一段方位 |
+| `Vista.Tree(方位, 距离, 高, 树冠色, 树干色)` | 一棵大树（树冠、树干两块剪影，树冠能单独变色） |
+| `Vista.Panel(方位, 距离, 宽, 高, 颜色, 离地)` | 远处的大平面或板子：黑板、墙、幕布 |
+| `new Vista.Cutout(Vista.BoardAt(...))` | 一块平面上的实心形状：`Circle`、`Rect`、`Polygon`，合成一个网格（房子、风车、石碑） |
+| `new Vista.Drawing()` | 线图：`Add`、`Poly`、`Arc`、`Circle`、`Rect`、`Wobbly`（粉笔手画）、`Dimension`（尺寸线），合成一个网格 |
+| `Vista.Words(字, 板, x, y, 视角, 颜色, 透明度, 距离)` | 远处的淡字（粉笔字、招牌、尺寸）。字必须是脚本里写出来的字符串 |
+| `Vista.Disc(方位, 仰角, 距离, 视角, 颜色, 光晕)` | 发光圆盘：太阳、月亮、行星（不受雾影响） |
+| `Vista.SkyPath(朝向, 最高仰角, 距离, 线色)` + `Vista.DiscOnPath` / `MoveOnPath` / `SetPeak` | 天上的一道弧线（太阳的路径），盘子放在弧上、沿弧移动，整条弧升高降低 |
+| `Vista.Shaft(方位, 距离, 宽, 高, 颜色, 透明度)` | 一道斜落的柔光（水里、窗户、林间），自己轻摆和呼吸。最多几道 |
+| `Vista.Motes(new MoteStyle { … })` + `Vista.Restyle` | 一片粒子（花粉、萤火、落叶、雪、海雪），运行中可以换颜色、大小、上升速度、飘动、闪烁 |
+| `Vista.Turn` / `Sway` / `Breathe` / `Tween` | 缓慢循环：转、摆、呼吸，或在几秒里从 0 走到 1 |
+| `Vista.Tint(物体, 颜色, 秒)` | 把一个物体（含子物体）几秒内渐变到新颜色 |
+| `Vista.SkyColor("_MotifB", 颜色)` / `SkyFloat` / `Ambient` | 运行中改天空颜色、天空数值、环境光和雾色 |
+
+位置：一切都围着观众。`Vista.Root` 在开场时观众头的位置；方位是从开场时的正前方顺时针的角度（0 前、90 右、180 后），仰角是地平线以上的角度，高度是离地米数（地面在 `Vista.Ground`，眼睛下方约 1.6 m）。东西放在 8–80 m 外：更近就和课抢地方（课在 1.1 m 以内）。
+
+**完整例子：《为什么会有四季》**
+
+`Course.cs`：
 
 ```csharp
-public static readonly Theme Theme = Theme.Nature;   // Night / Nature / Blueprint / Chalkboard / Ocean
+public static readonly Look Look = Look.Nature.With(l =>
+{
+    l.far = Far.None;                                  // no ready-made tree line: Scenery builds the field
+    l.motes = Motes.None;                              // the motes change with the season (Scenery)
+    l.zenith = new Color(0.035f, 0.050f, 0.100f);
+    l.horizon = new Color(0.120f, 0.110f, 0.120f);
+    l.motifB = new Color(0.065f, 0.095f, 0.050f);      // the near ground of the Ridge sky: spring grass
+    l.nadir = new Color(0.040f, 0.060f, 0.035f);
+    l.stars = 0.15f;
+    l.fogStart = 45f; l.fogEnd = 260f;
+});
+
+public static readonly string[] Order = { "ChIntro", "Ch1Spring", "Ch2Summer", "Ch3Autumn", "Ch4Winter" };
 ```
 
-改完重新搭场景（`WorldSetup.Run`）才生效：天空材质、环境光、雾、中景微粒在搭场景时写进场景；远景层在运行时由 `Backdrop` 按主题生成。全部数值在 `Core/Theme.cs` 的 `Look`（`Look.Of(theme)`），要调哪种主题的轻重只改那里。拿不准就按“这门课的东西平时待在哪儿”选。
+`Scenery.cs`：
 
-| 主题 | 是什么样 | 适合 | 天空（`Sky.shader` 母题） | 远景层（`Backdrop`） | 中景微粒 |
-|---|---|---|---|---|---|
-| **Night** 夜空（默认） | §6 写的夜里的语料 | 语言、信息、宇宙、抽象概念；《走进大模型》 | 靛蓝渐变、雾带、远点 | 三圈极淡的句子缓转（`BackdropLines`） | 微尘约 260 粒 |
-| **Nature** 自然 | 天刚黑的原野：一侧地平线还留着暗暖的余光，两道远山剪影压在地平线上，近一点是一圈树线，有成片的林子也有空地；头顶有几颗早出的星 | 四季、植物、动物、地理、气候 | `Ridge`：暖色余光 + 两道山脊，地平线下是暗草地 | 40 m 一圈树线：成片的圆冠和尖顶杉，中间留出空地，远山（天空里画的）从空地里露出来 | 萤火和草籽约 200 粒，贴着地面高度，萤火在一生里慢慢亮暗几次 |
-| **Blueprint** 蓝图 | 一张深蓝底的工程图：天穹上 5° 一格的细网格、15° 一道粗线，地平线一道亮线；身边立着几张巨大的线图（圆盘、立面、齿轮、桁架、剖面），带尺寸线和箭头，脚下 7 m 深处一张极坐标网格（半径 24 m 为止，再远线比一个像素还细，头显没开 MSAA 会闪） | 机械、物理、建筑、工程、几何 | `Grid`：经纬细网格 + 地平线 | 14 m 一圈五张线图（−0.12°/秒），脚下极坐标网格（0.08°/秒），两者反向缓转；雾把远处的线淡掉 | 无 |
-| **Chalkboard** 黑板 | 一间暗着灯的教室：四周一圈墨绿黑板，木框和粉笔槽，板上留着上一节课没擦干净的粉笔字（`BackdropLines`）和划线、圆圈、箭头、坐标草图；粉笔灰慢慢往下落 | 数学、语文、历史、外语、哲学 | 无母题：深灰绿渐变，雾带当作没擦净的粉笔印 | 10 m 一圈 8 块 7×3.3 m 的黑板，几乎围成四面墙，每块 1–2 行粉笔字和一个草图；偶尔有一行慢慢亮起再沉下去 | 粉笔灰约 220 粒，缓缓下沉 |
-| **Ocean** 深海 | 浮在海里：头顶的海面慢慢波动着透光，几道宽而软的光柱斜着落下，远处是岩石和海草的暗影，越往下越黑 | 海洋、生物、水、生命起源 | `Shafts`：头顶水面的微光 + 斜落的光带 | 34 m 远岩、19 m 近岩和圆头海草（雾推淡）；6 道光柱（9–12 m）一两度地来回轻摆、慢慢呼吸 | 上浮的海雪约 300 粒 |
+```csharp
+using UnityEngine;
 
-`BackdropLines` 的用法跟着主题变：Night 是远处的句子圈，Chalkboard 是黑板上的粉笔字（这两种要写成这门课里的词句：字体图集只烤脚本里出现过的字，所以字只能来自脚本里的字符串）；Nature、Blueprint、Ocean 不用它。
+namespace PicoWorld
+{
+    /// <summary>
+    /// This lesson's own far layer (ART.md §6.1): a field with one big tree, mountains far off, a tree line, and
+    /// the sun on its day arc. As each chapter starts, the season turns: the crown goes spring green → deep
+    /// summer green → autumn gold → winter white, the ground and the far range follow, the sun's arc rises
+    /// and sinks, and the motes change from pollen to fireflies to falling leaves to snow.
+    /// </summary>
+    public static class Scenery
+    {
+        static readonly MoteStyle Pollen = new MoteStyle
+        {
+            a = new Color(0.80f, 0.82f, 0.55f, 0.45f), b = new Color(0.85f, 0.80f, 0.70f, 0.30f),
+            max = 220, size = new Vector2(0.008f, 0.020f), rise = 0.006f, wander = 0.03f,
+        };
+        static readonly MoteStyle Fireflies = Pollen.With(s =>
+        {
+            s.a = new Color(0.78f, 0.86f, 0.42f, 0.70f); s.b = new Color(0.70f, 0.80f, 0.40f, 0.45f);
+            s.size = new Vector2(0.010f, 0.026f); s.rise = 0.004f; s.wander = 0.05f; s.blink = true;
+        });
+        static readonly MoteStyle Leaves = Pollen.With(s =>
+        {
+            s.a = new Color(0.62f, 0.38f, 0.16f, 0.60f); s.b = new Color(0.55f, 0.30f, 0.12f, 0.50f);
+            s.size = new Vector2(0.020f, 0.045f); s.rise = -0.03f; s.wander = 0.03f;
+        });
+        static readonly MoteStyle Snow = Pollen.With(s =>
+        {
+            s.a = new Color(0.80f, 0.82f, 0.86f, 0.55f); s.b = new Color(0.70f, 0.74f, 0.80f, 0.40f);
+            s.size = new Vector2(0.010f, 0.030f); s.rise = -0.06f; s.wander = 0.02f;
+        });
 
-做新主题或调主题时守住这几条：
-- 天空、远景、雾的颜色都在 sRGB 0.25 以下（地平线最亮处也是），远景的线和剪影比它背后的天只亮或暗一两档。不要做成白底或亮底：字牌和纸白字是按暗背景配的。
-- 前景在 0.3–1.1 m，雾从 10–14 m 才开始，只把远景层推淡，不碰前景和中景微粒。
-- 一种主题只有一个天空母题；远景层是几张静态网格加一个不透明 Unlit 材质（只有 Ocean 的 6 道光柱是透明的）；中景微粒只有一个粒子系统。
+        // spring, summer, autumn, winter: crown, ground, far range, the sun's highest point (degrees), motes
+        static readonly (Color crown, Color ground, Color range, float peak, MoteStyle motes)[] Seasons =
+        {
+            (new Color(0.22f, 0.33f, 0.15f), new Color(0.065f, 0.095f, 0.050f), new Color(0.070f, 0.085f, 0.090f), 50f, Pollen),
+            (new Color(0.07f, 0.19f, 0.09f), new Color(0.040f, 0.080f, 0.040f), new Color(0.050f, 0.080f, 0.070f), 72f, Fireflies),
+            (new Color(0.38f, 0.24f, 0.08f), new Color(0.100f, 0.085f, 0.045f), new Color(0.090f, 0.075f, 0.060f), 50f, Leaves),
+            (new Color(0.30f, 0.31f, 0.34f), new Color(0.150f, 0.160f, 0.180f), new Color(0.170f, 0.180f, 0.200f), 28f, Snow),
+        };
+
+        static Renderer s_Range, s_Crown;
+        static Transform s_Path;
+        static ParticleSystem s_Motes;
+
+        public static void Build(Transform root)
+        {
+            var spring = Seasons[0];
+            s_Range = Vista.Silhouette(90f, Vista.Mountains(5f, 16f, seed: 3), spring.range);
+            Vista.Silhouette(45f, Vista.Trees(45f, 3f, 6f, cover: 0.3f), new Color(0.025f, 0.035f, 0.030f));
+            (s_Crown, _) = Vista.Tree(25f, 28f, 10f, spring.crown, new Color(0.05f, 0.04f, 0.035f));
+            s_Path = Vista.SkyPath(-15f, spring.peak, 40f, new Color(0.16f, 0.13f, 0.10f), 0.08f);
+            Vista.DiscOnPath(s_Path, 0.42f, 3.5f, new Color(0.52f, 0.42f, 0.28f), 0.10f);
+            s_Motes = Vista.Motes(spring.motes);
+        }
+
+        public static void OnChapter(int index)
+        {
+            var s = Seasons[Mathf.Clamp(index - 1, 0, 3)];   // the opening (0) and Ch1Spring (1) are spring
+            Vista.Tint(s_Crown, s.crown);
+            Vista.Tint(s_Range, s.range);
+            Vista.SkyColor("_MotifB", s.ground);             // the near ground of the Ridge sky
+            Vista.SkyColor("_Nadir", s.ground * 0.65f);
+            Vista.SetPeak(s_Path, s.peak);
+            Vista.Restyle(s_Motes, s.motes);
+        }
+    }
+}
+```
+
+规矩：
+- **暗。** 大块形状的颜色在 sRGB 0.3 以下，远处的小亮点（太阳、萤火）不超过 0.6；天空、远景、雾都不做成白底或亮底——字牌和纸白字是按暗背景配的。冬天的“白”是灰白（约 0.15–0.3），不是纸白。
+- **远。** 远景放在 8 m 以外，雾从 10 m 以外才开始；中景粒子在 3–11 m。前景的空间留给课。
+- **慢。** 只有转、漂、呼吸和几秒的渐变；`OnChapter` 里的变化在章节标题的暗幕下开始，2–3 秒走完，不闪、不跳、不朝观众冲过来。
+- **省。** 每个剪影、线图、形状是一个静态网格和一个不透明 Unlit 材质；透明的只有发光圆盘的光晕、光柱、远处的字和粒子。整片背景控制在十来个网格、≤ 6 道光柱、≤ 300 粒粒子以内。
+
+**五种现成的样子**（`Look.Night` / `Look.Nature` / `Look.Blueprint` / `Look.Chalkboard` / `Look.Ocean`，也写作 `Look.Of(Theme.Nature)`；新世界的 `Course.cs` 先按课名猜一个填上，写课时一定要按这堂课改）：
+
+| 样子 | 是什么样 | 天空（`Sky.shader` 母题） | 现成远景层（`far`） | 中景微粒 |
+|---|---|---|---|---|
+| **Night** 夜空 | §6 写的夜里的语料。《走进大模型》 | 靛蓝渐变、雾带、远点 | `Sentences`：三圈极淡的句子缓转（`BackdropLines`） | 微尘约 260 粒 |
+| **Nature** 自然 | 天刚黑的原野：一侧地平线留着暗暖的余光，远山压在地平线上，40 m 外一圈树线，有成片的林子也有空地 | `Ridge`：暖色余光 + 两道山脊，地平线下是暗草地 | `Land`：树线（圆冠和尖顶杉混着） | 萤火和草籽约 200 粒，贴着地面 |
+| **Blueprint** 蓝图 | 深蓝底的工程图：天穹 5° 一格的细网格，身边立着几张巨大的线图（圆盘、立面、齿轮、桁架、剖面）带尺寸线，脚下 7 m 深处一张极坐标网格（半径 24 m 为止，再远线比像素还细，头显没开 MSAA 会闪） | `Grid`：经纬细网格 + 地平线 | `Drawings`：14 m 一圈五张线图和脚下网格，反向缓转 | 无 |
+| **Chalkboard** 黑板 | 暗着灯的教室：10 m 外 8 块 7×3.3 m 的墨绿黑板几乎围成四面墙，板上留着粉笔字（`BackdropLines`）和划线、圆、箭头、坐标草图 | 无母题：深灰绿渐变 | `Boards` | 粉笔灰约 220 粒，缓缓下沉 |
+| **Ocean** 深海 | 浮在海里：头顶水面慢慢透光，几道宽而软的光柱斜落，远处岩石和海草的暗影 | `Shafts`：水面微光 + 斜落光带 | `Deep`：34 m 远岩、19 m 近岩和海草，6 道光柱 | 上浮的海雪约 300 粒 |
+
+`BackdropLines` 只有 `Sentences` 和 `Boards` 两种现成远景层会用（远处的句子圈、黑板上的粉笔字），要写成这门课里的词句。
 
 ## 7. 字幕、章节标题、转场（已在 `Lesson.cs` 落地）
 
@@ -170,9 +294,9 @@ public static readonly Theme Theme = Theme.Nature;   // Night / Nature / Bluepri
 ## 10. 性能约束（美术必须遵守）
 
 - 不加实时灯；不投影（`Art.NoShadows` 已在所有工厂方法里做了）。
-- 背景主题：远景层 2–3 个静态网格（各一个不透明 Unlit 材质）加少量远处 TMP；天空母题是 shader_feature，每个世界只编一个变体；雾是线性雾、只有 Nature / Blueprint / Ocean 开。
+- 背景（§6.1）：远景是十来个以内的静态网格（各一个不透明 Unlit 材质）加少量远处 TMP；天空母题是 shader_feature，每个世界只编一个变体；雾是线性雾，从 10 m 以外开始；运行中变色只改材质颜色，不重建网格。
 - 透明：同一视线上最多三层；大面积半透明面 alpha ≤ 0.2；字幕底板和转场暗幕是仅有的两个画在最上层的面，暗幕只在转场时存在。
-- 粒子：背景微粒同屏 ≤ 300 粒（Night 约 260、Nature 约 200、Chalkboard 约 220、Ocean 约 300、Blueprint 0），只有萤火和海雪开了低质量 Noise；`Burst` 每次 ≤ 18 粒；章节自己的粒子系统同屏不超过 150 粒。
+- 粒子：背景微粒同屏 ≤ 300 粒（Night 约 260、Nature 约 200、Chalkboard 约 220、Ocean 约 300、Blueprint 0；课自己的 `Vista.Motes` 也算在内），飘动用低质量 Noise；`Burst` 每次 ≤ 18 粒；章节自己的粒子系统同屏不超过 150 粒。
 - 每个 `Art.Solid` / `Art.Flat` 调用都会新建一个材质：成排相同的东西共用一个材质（`sharedMaterial`），只有需要单独变色的才单独建。
 - 后处理只有 Bloom（4 级、低质量滤波）。不加景深、色差、暗角。
 
