@@ -6,7 +6,7 @@ using UnityEngine;
 namespace PicoWorld
 {
     /// <summary>
-    /// Chapter 0 — 语料. Sentences of every kind stream past on both sides. One line, 床前明月光，疑是地上,
+    /// Chapter 0 — 语料. Sentences of every kind stream past on both sides. One line, 床前明月光，疑是地上霜,
     /// drifts in within reach and waits; the player pinches it and pulls it toward themselves.
     /// </summary>
     public class Ch0Corpus : Chapter
@@ -61,7 +61,7 @@ namespace PicoWorld
             "Thanks, see you tomorrow.",
         };
 
-        const string TargetLine = "床前明月光，疑是地上";
+        const string TargetLine = "床前明月光，疑是地上霜";
         const float FarZ = 3.2f, EndZ = -0.8f;
 
         // The river has three depths of ink (ART.md §9): the nearest lines paper white, then mist, then dim.

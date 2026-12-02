@@ -17,7 +17,8 @@ namespace PicoWorld
         {
             public string text;
             public int id;
-            public Tok(string text, int id) { this.text = text; this.id = id; }
+            public string idText;   // when one character is more than one token (霜 is two byte-level tokens)
+            public Tok(string text, int id, string idText = null) { this.text = text; this.id = id; this.idText = idText; }
         }
 
         // Real ids from the GPT-4o tokenizer (tiktoken o200k_base).
@@ -25,6 +26,7 @@ namespace PicoWorld
         {
             new Tok("床", 47903), new Tok("前", 7660), new Tok("明", 11071), new Tok("月", 3181), new Tok("光", 20244),
             new Tok("，", 979), new Tok("疑", 59785), new Tok("是", 3221), new Tok("地", 5557), new Tok("上", 4286),
+            new Tok("霜", 3250, "3250 250"),   // a rare character: o200k_base needs two tokens for it
         };
 
         const float BlockH = 0.05f, BlockD = 0.022f, Gap = 0.008f, RowY = -0.1f;
@@ -36,6 +38,7 @@ namespace PicoWorld
         {
             public string text;
             public int id;
+            public string idText;
             public float w;
             public Transform tr;
             public Tile tile;
@@ -188,6 +191,7 @@ namespace PicoWorld
             for (int i = 0; i < Toks.Length; i++)
             {
                 var b = MakeBlk(Toks[i].text, Toks[i].id, starts[i], Quaternion.identity);
+                b.idText = Toks[i].idText;
                 b.tr.localScale = Vector3.one * CutScale;
                 _all.Add(b);
             }
@@ -445,7 +449,7 @@ namespace PicoWorld
                 var b = _all[i];
                 // the number sits under its piece of type like a sort's catalogue number
                 var at = new Vector3(0, -BlockH * 0.5f - IdDrop, -BlockD * 0.5f - 0.002f);
-                var id = Art.Label(b.id.ToString(), b.tr, at, Art.ReachBody, Art.Mist);
+                var id = Art.Label(b.idText ?? b.id.ToString(), b.tr, at, Art.ReachBody, Art.Mist);
                 id.alpha = 0;
                 StartCoroutine(Tween(0.45f, k =>
                 {

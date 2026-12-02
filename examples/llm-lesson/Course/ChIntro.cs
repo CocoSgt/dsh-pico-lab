@@ -649,9 +649,11 @@ namespace PicoWorld
             StartCoroutine(GateLoop(home, rest));
             var fwd = Root.forward;
             // the line parts the moment a hand goes through, not when the wait has finished tidying up
-            StartCoroutine(L.WaitFor(() => _started, "i_hint", "准备好了，就伸手推开它，走进去。", 25f,
-                Cue.Push(() => _gate.position - fwd * 0.13f, () => _gate.position + fwd * 0.05f)));
-            while (!_started) yield return null;
+            bool waitOver = false;   // a test run skips the wait without a hand ever going through
+            StartCoroutine(Then(L.WaitFor(() => _started, "i_hint", "准备好了，就伸手推开它，走进去。", 25f,
+                Cue.Push(() => _gate.position - fwd * 0.13f, () => _gate.position + fwd * 0.05f)), () => waitOver = true));
+            while (!_started && !waitOver) yield return null;
+            _started = true;
             yield return Part(home);
         }
 
