@@ -1,4 +1,8 @@
 import { defineConfig } from 'tsdown'
+import { readFileSync } from 'node:fs'
+
+/** The page and the host check they come from the same release (the host stays loaded until DSH restarts). */
+const define = { __PLB_VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version) }
 
 /** Platform modules the browser loader provides (kept external in the client bundle). */
 const PLATFORM_EXTERNALS = [
@@ -15,6 +19,7 @@ export default defineConfig([
     platform: 'node',
     target: 'node22',
     dts: false,
+    define,
     clean: false,
     deps: { neverBundle: [/^@deepseek-ai\//, /^node:/] },
   },
@@ -26,6 +31,7 @@ export default defineConfig([
     platform: 'browser',
     target: 'es2024',
     dts: false,
+    define,
     clean: false,
     minify: false,
     deps: { neverBundle: [...PLATFORM_EXTERNALS] },

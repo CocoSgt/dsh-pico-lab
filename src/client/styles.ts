@@ -108,6 +108,7 @@ html[data-platform='darwin'] .plb .top{-webkit-app-region:drag}html[data-platfor
 .plb .minis{display:flex;gap:4px;flex:none}.plb .minis button{width:44px;height:22px;border-radius:5px;overflow:hidden;background:var(--night)}.plb .minis button.on{outline:1.5px solid var(--ink);outline-offset:1px}.plb .minis img{width:100%;height:100%;object-fit:cover;display:block;filter:brightness(1);transition:filter .2s}.plb .minis button:hover img,.plb .minis button.on img{filter:brightness(1.9)}
 .plb .problems{margin-top:10px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--bad) 7%,transparent)}.plb .problems li{color:var(--bad);font-size:12.5px;white-space:pre-wrap;padding:2px 0}
 
+.plb .stale{max-width:420px;text-align:center;display:flex;flex-direction:column;gap:6px}.plb .stale b{font-size:17px;font-weight:600}.plb .stale p{color:var(--mut);line-height:1.6}
 .plb .props{display:flex;flex-direction:column;gap:14px}@keyframes plb-side{from{opacity:0;transform:translateX(16px)}}
 .plb .side{flex:none;width:380px;display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--hair);background:var(--bg);animation:plb-side .3s var(--ease)}
 .plb .side-tabs{flex:none;display:flex;align-items:center;gap:2px;padding:6px 8px 6px 12px;border-bottom:1px solid var(--hair)}

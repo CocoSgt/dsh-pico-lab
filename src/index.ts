@@ -8,6 +8,7 @@ import z from '@deepseek-ai/schemastery'
 import * as core from './core.ts'
 import { defaults } from './core.ts'
 import { createTools, failure, GUIDE } from './tools.ts'
+declare const __PLB_VERSION__: string
 
 const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg' }
 function send(res: ServerResponse, status: number, v: unknown) { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)) }
@@ -36,7 +37,7 @@ export function apply(ctx: Context, config: Config): void {
     const url = new URL(req.url ?? '/', 'http://x'), route = url.pathname.replace(/^\/pico-lab\/?/, ''), q = url.searchParams
     try {
       if (req.method === 'GET') {
-        if (route === 'api/state') return send(res, 200, { deps: await depsNow(q.get('fresh') === '1'), ...core.worldCards(o), headsets: (await core.devices()).devices, jobs: await core.waitJobs(undefined, 0, 12) })
+        if (route === 'api/state') return send(res, 200, { version: __PLB_VERSION__, deps: await depsNow(q.get('fresh') === '1'), ...core.worldCards(o), headsets: (await core.devices()).devices, jobs: await core.waitJobs(undefined, 0, 12) })
         if (route === 'api/world') return send(res, 200, await core.worldView(o, core.resolveWorld(o, q.get('slug') ?? '')))
         if (route === 'api/jobs') return send(res, 200, { jobs: await core.waitJobs(q.get('ids')?.split(',').filter(Boolean), 0, Number(q.get('lines') ?? 60)) })
         if (route === 'file') {

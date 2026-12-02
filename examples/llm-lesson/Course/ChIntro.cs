@@ -94,9 +94,9 @@ namespace PicoWorld
             StartCoroutine(Tick());
             yield return new WaitForSeconds(0.5f);
 
+            // two beats: the line becomes numbers; the numbers become the next token, and the poem writes itself
             yield return Act(CutAndEmbed(), "i_a", "一句话，先切成词元，再变成一串串数。");
-            yield return Act(LayersAndOutput(), "i_b", "这些数穿过一层又一层，算出下一个词元。");
-            yield return Act(AppendAndLoop(), "i_c", "接到句尾，再来一遍。");
+            yield return Act(Seq(LayersAndOutput(), AppendAndLoop()), "i_b", "这些数穿过一层又一层，算出下一个词元。");
             yield return TitleCard();
             yield return StartGate();
         }
@@ -111,6 +111,7 @@ namespace PicoWorld
         }
 
         static IEnumerator Then(IEnumerator a, System.Action after) { yield return a; after(); }
+        static IEnumerator Seq(IEnumerator a, IEnumerator b) { yield return a; yield return b; }
 
         // ================= act 1: a line → tokens → ids → vectors =================
 
@@ -190,7 +191,7 @@ namespace PicoWorld
                 if (i % 3 == 0) L.Sfx("pop", 1f + 0.04f * i, 0.3f);
                 yield return new WaitForSeconds(0.07f);
             }
-            yield return new WaitForSeconds(1.5f);
+            yield return new WaitForSeconds(0.8f);
         }
 
         IEnumerator ToVector(int i)
@@ -240,7 +241,7 @@ namespace PicoWorld
             L.Sfx("whoosh");
             Vector3 a = Vector3.zero, b = PaneStep * PaneCount;
             int crossed = 0;
-            yield return Art.Tween(2.7f, t =>
+            yield return Art.Tween(2.0f, t =>
             {
                 _stack.localPosition = Vector3.Lerp(a, b, WorldKit.EaseInOut(t));
                 while (crossed < PaneCount && _stack.localPosition.z >= _panes[crossed].t.localPosition.z) Cross(crossed++);
@@ -425,14 +426,14 @@ namespace PicoWorld
             // the whole line is read (an azure rule runs along it), the sheets light in turn, a token comes out
             foreach (var p in _mini) StartCoroutine(Art.Tween(0.4f, k => p.alpha = k));
             yield return new WaitForSeconds(0.3f);
-            float d = 0.8f;
+            float d = 0.55f;
             for (int n = 1; n < More.Length; n++)
             {
                 StartCoroutine(Round(n, d));
                 yield return new WaitForSeconds(d);
-                d = Mathf.Max(0.17f, d * 0.8f);
+                d = Mathf.Max(0.15f, d * 0.75f);
             }
-            yield return new WaitForSeconds(0.9f);
+            yield return new WaitForSeconds(0.6f);
         }
 
         IEnumerator SinkColumns()
@@ -576,84 +577,131 @@ namespace PicoWorld
             _by = Art.Label(Byline, _stage, new Vector3(0, TitleY - 0.137f, 0), 0.27f, Art.Mist);
             _by.characterSpacing = 14f;
             yield return Art.Arrive(_by.transform, 0.6f, 0.008f);
-            yield return new WaitForSeconds(1.3f);
+            yield return new WaitForSeconds(0.5f);
         }
 
         // ================= the gesture that starts the lesson =================
-        // Nothing here says what to do. The one amber thing leaves the title and comes to rest within reach,
-        // breathing; a hand coming near is answered before it arrives — the piece leans towards the fingertip
-        // and brightens, and the title's characters ease apart. Touching (or pinching) it starts the lesson.
-        // Only after a long wait does the voice offer an invitation.
+        // Nothing says what to do. The title itself — 走进大模型 — leaves the far stage and comes to rest a hand's
+        // length away, at eye height, breathing: something that close asks to be touched. As a hand comes near,
+        // the characters nearest it lean back and part, as if the hand were already pressing in; a hand that goes
+        // through the line (a palm, a fingertip, anything) parts it like a curtain and the lesson begins.
+        // Pinching a character works too. Only after a long wait does the voice offer an invitation.
+
+        Transform _gate;
 
         IEnumerator StartGate()
         {
-            var rest = new Vector3(0, -0.105f, L.reach);
-            var from = Root.InverseTransformPoint(_caret.position);
-            var key = Art.Tile(Root, "", from, 0.07f, 0.046f, 0.018f, 0.2f);
-            key.transform.localScale = Vector3.one * 0.25f;
-            key.Tint(Art.Amber, 0.2f);
-            key.Rule(Art.Amber, 1f);
-            _caretLit = false;   // the rule under the title cools to line grey: its light has gone to the piece
-            L.Sfx("whoosh", 1.3f, 0.35f);
-            yield return Art.Tween(1.1f, t =>
+            // gather the title, its rule and the byline into one piece, in the lesson's own space
+            _gate = Group("Gate", Root, Root.InverseTransformPoint(_stage.TransformPoint(new Vector3(0, TitleY, 0))));
+            _gate.localScale = _stage.localScale;
+            foreach (var c in _title) c.transform.SetParent(_gate, true);
+            _caret.SetParent(_gate, true);
+            _by.transform.SetParent(_gate, true);
+            var home = new Vector3[5];
+            for (int i = 0; i < 5; i++) home[i] = _title[i].transform.localPosition;
+
+            // the poem and everything else steps back into the dark; the title comes to meet the viewer,
+            // keeping its apparent size (scale with distance), a little below eye level
+            var from = _gate.localPosition;
+            var rest = new Vector3(0, -0.05f, L.reach + 0.04f);
+            float s0 = _gate.localScale.x, s1 = s0 * rest.z / from.z;
+            L.Sfx("whoosh", 1.2f, 0.4f);
+            yield return Art.Tween(1.2f, t =>
             {
                 float e = WorldKit.EaseInOut(t);
-                key.transform.localPosition = Vector3.Lerp(from, rest, e);
-                key.transform.localScale = Vector3.one * Mathf.Lerp(0.25f, 1f, e);
+                _gate.localPosition = Vector3.Lerp(from, rest, e);
+                _gate.localScale = Vector3.one * Mathf.Lerp(s0, s1, e);
+                foreach (var tile in _tiles) if (tile != null) tile.Dim(0.82f + 0.15f * e);
+                _flowFade = Mathf.Lerp(0.45f, 0.2f, e);
             });
             yield return new WaitForSeconds(0.4f);   // a hand that happened to be there already does not count
 
-            StartCoroutine(GateLoop(key, rest));
-            yield return L.WaitFor(() => _started, "i_hint", "准备好了，就伸手碰碰面前这点光。", 25f,
-                Cue.Poke(() => key.transform.position));
+            StartCoroutine(GateLoop(home, rest));
+            var fwd = Root.forward;
+            yield return L.WaitFor(() => _started, "i_hint", "准备好了，就伸手推开它，走进去。", 25f,
+                Cue.Push(() => _gate.position - fwd * 0.13f, () => _gate.position + fwd * 0.05f));
             _started = true;
-
-            key.Focus(Art.Amber, 1f);
-            L.Sfx("done");
-            Burst.Spawn(key.transform.position, Art.Amber, 30);
-            yield return new WaitForSeconds(0.7f);
+            yield return Part(home);
         }
 
-        IEnumerator GateLoop(Tile key, Vector3 rest)
+        float _partSide;   // where the hand went through, across the title: -1 left … +1 right
+
+        IEnumerator GateLoop(Vector3[] home, Vector3 rest)
         {
-            float near = 0;
-            var lean = Vector3.zero;
+            float near = 0, hx = 0;
+            var wasFront = new Dictionary<int, bool>();
+            float halfW = TitlePitch * 2.5f + 0.03f;   // in the gate's own units
             while (!_started)
             {
-                // the nearest fingertip, in the chapter's own space
-                float best = 9f;
-                var tip = rest;
+                float best = 9f, bestX = 0;
                 if (Hands.I != null)
+                {
+                    int hi = 0;
                     foreach (var h in Hands.I.Both)
                     {
+                        hi++;
                         if (!h.tracked) continue;
-                        var p = Root.InverseTransformPoint(h.indexTip);
-                        float d = Vector3.Distance(p, rest);
-                        if (d < best) { best = d; tip = p; }
-                        var q = p - key.transform.localPosition;
-                        if (Mathf.Abs(q.x) < 0.045f && Mathf.Abs(q.y) < 0.034f && Mathf.Abs(q.z) < 0.03f) _started = true;
-                        if (h.pinchStarted && Vector3.Distance(Root.InverseTransformPoint(h.pinchPoint), rest) < 0.1f) _started = true;
+                        int pi = 0;
+                        foreach (var w in new[] { h.indexTip, h.palm })
+                        {
+                            pi++;
+                            var q = _gate.InverseTransformPoint(w);            // gate units, +z away from the viewer
+                            float zMetres = q.z * _gate.lossyScale.z;
+                            bool across = Mathf.Abs(q.x) < halfW && q.y > -0.12f && q.y < 0.1f;
+                            int id = hi * 4 + pi;
+                            bool front = zMetres < -0.008f;
+                            if (across && !front && wasFront.TryGetValue(id, out var wf) && wf) { _started = true; _partSide = Mathf.Clamp(q.x / halfW, -1, 1); }
+                            wasFront[id] = front || !across;
+                            if (across && front && -zMetres < best) { best = -zMetres; bestX = q.x; }
+                        }
+                        if (h.pinchStarted)
+                            for (int i = 0; i < 5; i++)
+                                if (Vector3.Distance(h.pinchPoint, _title[i].transform.position) < 0.045f) { _started = true; _partSide = (i - 2) / 2f; }
                     }
+                }
                 float dt = Time.deltaTime;
-                float want = Mathf.Clamp01(1f - (best - 0.05f) / 0.22f);   // 0 beyond 27 cm, 1 from 5 cm in
+                float want = best < 9f ? Mathf.Clamp01(1f - (best - 0.02f) / 0.2f) : 0f;   // 0 beyond 22 cm, 1 from 2 cm
                 near = Mathf.Lerp(near, want, 1f - Mathf.Exp(-dt * 7f));
+                hx = Mathf.Lerp(hx, bestX, 1f - Mathf.Exp(-dt * 8f));
 
-                // it comes to meet the hand (at most 3 cm), grows a little, and its light comes fully on
-                var to = best < 9f ? Vector3.ClampMagnitude(tip - rest, 0.03f) * near : Vector3.zero;
-                lean = Vector3.Lerp(lean, to, 1f - Mathf.Exp(-dt * 6f));
-                // left alone for a while, it drifts a little further towards the viewer on each breath
-                float beckon = 0.006f * L.Urge * Art.Breath();
-                key.transform.localPosition = rest + lean + Vector3.up * (0.003f * Mathf.Sin(Time.time * 1.3f)) + Vector3.back * beckon;
-                key.transform.localScale = Vector3.one * (1f + 0.1f * near);
-                // at rest it is slate with a breathing line of light; the body only warms as the hand closes in
-                key.Tint(Art.Amber, 0.2f + 0.6f * near);
-                key.Rule(Art.Amber, Mathf.Max(near, 0.35f + 0.65f * Art.Breath()));
-
-                // the title feels it too: its characters ease apart, as if the hand were already pressing in
+                // left alone it breathes, drifting a touch closer on each breath as the wait grows
+                float breath = Art.Breath();
+                _gate.localPosition = rest + Vector3.up * (0.003f * Mathf.Sin(Time.time * 1.3f)) + Vector3.back * (0.008f * L.Urge * breath);
                 for (int i = 0; i < 5; i++)
-                    _title[i].transform.localPosition = new Vector3(TitleX(i) * (1f + 0.07f * near), TitleY, -0.02f * near);
+                {
+                    // the characters near the hand give way: back, and aside from it
+                    float dx = home[i].x - hx;
+                    float give = near * Mathf.Exp(-(dx * dx) / (0.12f * 0.12f));
+                    _title[i].transform.localPosition = home[i] + new Vector3(Mathf.Sign(dx) * 0.035f * give, 0.006f * Mathf.Sin(Time.time * 1.6f + i * 0.7f) * (1 - near), 0.07f * give);
+                }
+                _by.alpha = 1f - 0.7f * near;
                 yield return null;
             }
+        }
+
+        IEnumerator Part(Vector3[] home)
+        {
+            // the line opens where the hand went in: each character swings aside and past the viewer's shoulder
+            L.Sfx("whoosh", 0.9f, 0.7f);
+            L.Sfx("done", 1f, 0.6f);
+            Burst.Spawn(_gate.position, Art.Amber, 30);
+            var start = new Vector3[5];
+            for (int i = 0; i < 5; i++) start[i] = _title[i].transform.localPosition;
+            var ruleFrom = _caret.localScale;
+            float centre = _partSide * TitlePitch * 2f;
+            yield return Art.Tween(0.8f, t =>
+            {
+                float e = Art.EaseIn(t), open = Art.EaseOut(t);   // swept aside at once, then gone past the viewer
+                for (int i = 0; i < 5; i++)
+                {
+                    float side = home[i].x >= centre ? 1f : -1f;
+                    _title[i].transform.localPosition = start[i] + new Vector3(side * 0.55f * open, 0.04f * Mathf.Sin(t * Mathf.PI), -0.5f * e);
+                    _title[i].alpha = 1f - Mathf.Clamp01(t * 1.4f - 0.3f);
+                }
+                _caret.localScale = new Vector3(ruleFrom.x * (1 - e), ruleFrom.y, ruleFrom.z);
+                _by.alpha = 0.3f * (1 - t);
+                foreach (var tile in _tiles) if (tile != null) tile.Dim(0.97f + 0.03f * t);
+            });
         }
 
         // ================= build =================

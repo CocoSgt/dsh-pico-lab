@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { CSS } from './styles.ts'
 
 export const inject = ['slots']
+declare const __PLB_VERSION__: string
 const ID = 'pico-lab', NAME = 'PICO Lab'
 let panel: { select(id: string | null): void; active(): string | null } | undefined
 let here = false
@@ -136,7 +137,7 @@ function EnvLine({ s, inst, open }: { s: any; inst: Installer; open(): void }) {
 
 // ---------------------------------------------------------------- home: one sentence
 
-const IDEAS = ['给初中生讲光合作用，植物怎样把光变成糖', '让小学生理解月相为什么会变', '给文科生讲大模型怎样一个字一个字往下写']
+const IDEAS = ['给初中生讲光合作用，植物怎样把光变成糖', '让小学生理解月相为什么会变', '让大家理解为什么会有四季']
 function Start({ created, solo }: { created(slug: string): void; solo: boolean }) {
   const [idea, setIdea] = useState(''), [busy, setBusy] = useState<string>(), [err, setErr] = useState(''), ta = useRef<HTMLTextAreaElement>(null)
   const go = async (body: any, tag: string) => { if (busy) return; setBusy(tag); setErr(''); try { const w = await post('create', body); created(w.slug) } catch (e: any) { setErr(e.message); setBusy(undefined) } }
@@ -402,6 +403,7 @@ function App() {
   useEffect(() => { store.set('side', side ? '1' : '0') }, [side])
   const inst = useInstaller(s, load)
   if (!s) return <div className="plb"><div className="loading">{err ? <p className="err">{err}</p> : <i className="spin" />}</div></div>
+  if (s.version !== __PLB_VERSION__) return <div className="plb"><div className="loading"><div className="stale"><b>PICO Lab 刚更新过</b><p>页面已经是 {__PLB_VERSION__}，后台还是 {s.version ?? '旧版'}。完全退出 DSH（⌘Q）再打开就好。</p></div></div></div>
   const worlds = s.worlds as any[], cur = worlds.find(w => w.slug === view), e = envOf(s)
   const go = (slug: string) => { setView(slug); void load() }
   return <div className="plb">

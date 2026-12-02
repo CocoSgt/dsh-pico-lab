@@ -56,6 +56,10 @@ echo "== setup scene"
 cmd script eval --timeout 300 --code 'return PicoWorld.EditorTools.WorldSetup.Run();' | tail -1
 
 echo "== build $PKG"
+# an APK, not a Gradle project (a Gradle export for another tool leaves this switched on, and the "apk" comes out as a folder);
+# and a stale file at the output path makes Unity refuse the build ("collides")
+cmd script eval --code 'UnityEditor.EditorUserBuildSettings.exportAsGoogleAndroidProject = false; UnityEditor.EditorUserBuildSettings.buildAppBundle = false; return "apk";' >/dev/null
+rm -rf "$APK"
 "${U[@]}" command "${P[@]}" build run --target Android --output-path "Builds/$SLUG.apk" --confirm true | grep -E "status|buildId"
 while true; do
   s=$("${U[@]}" command "${P[@]}" build status 2>&1 | head -12)
