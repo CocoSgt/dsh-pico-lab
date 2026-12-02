@@ -37,6 +37,22 @@ wait_ready
 echo "== compile"
 out=$("${U[@]}" recompile "${P[@]}" 2>&1 || true)
 echo "$out" | grep -E "error CS" && { echo "compile errors"; exit 1; }
+# recompile can return before the new code is loaded; building the scene then would use the old Course (old Theme,
+# old chapter order). Wait until the Editor is idle and reports what Course.cs now says.
+want=$(python3 - <<'PY'
+import re
+s=open("Assets/PicoWorld/Scripts/Course/Course.cs",encoding="utf8").read()
+t=re.search(r"Theme\s*=\s*Theme\.(\w+)",s); o=re.search(r"Order\s*=\s*\{([^}]*)\}",s)
+print((t.group(1) if t else "Night")+"|"+",".join(re.findall(r'"(\w+)"',o.group(1)) if o else []))
+PY
+)
+for i in $(seq 1 60); do
+  got=$(cmd script eval --timeout 30 --code 'return (UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating ? "busy|" : "") + PicoWorld.Course.Theme + "|" + string.Join(",", PicoWorld.Course.Order);' 2>/dev/null | tail -1 | tr -d '"' | sed 's/^.*: //')
+  [ "$got" = "$want" ] && break
+  echo "$got" | grep -q -i "error" && break   # a Course without Theme (older worlds): nothing to wait for
+  [ $i = 1 ] && echo "== waiting for the new code to load ($want)"
+  sleep 3
+done
 echo "$out" | tail -1
 
 echo "== setup scene"
