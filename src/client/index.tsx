@@ -417,7 +417,7 @@ function Md({ text }: { text: string }) {
   return <>{out}</>
 }
 
-function ChatPane({ w, chat, seeing, say, setSay, phase, acts }: { w: any; chat: Chat; seeing?: Item; say: string; setSay(v: string): void; phase?: Phase; acts: { retry(): void; fix(): void; log(): void; env(): void } }) {
+function ChatPane({ w, chat, seeing, say, setSay, phase, acts }: { w: any; chat: Chat; seeing?: Item; say: string; setSay(v: string): void; phase?: Phase; acts: { retry(): void; fix(): void; log(): void; env(): void; front(): void } }) {
   const mark = '— PICO Lab 附带的说明 —', [withLine, setWithLine] = useState(true), list = useRef<HTMLDivElement>(null), ta = useRef<HTMLTextAreaElement>(null)
   const partial = textOf(chat.partial?.blocks).trim(), live = [...(Array.isArray(chat.partial?.blocks) ? chat.partial.blocks : []).filter((b: any) => kindOf(b) === 'tool-call').map((b: any) => b.name), ...chat.calls.map((c: any) => c.name ?? c.toolName)].filter(Boolean) as string[]
   useEffect(() => { const l = list.current; if (l) l.scrollTop = l.scrollHeight }, [chat.nodes.length, partial.length, chat.running, live.length, !!chat.pend, phase?.title])
@@ -460,6 +460,12 @@ function ChatPane({ w, chat, seeing, say, setSay, phase, acts }: { w: any; chat:
       </div> : <div className="msg ask"><b>Agent 在等你回答</b><div className="row"><button className="solid small" onClick={chat.openFull}>去回答</button></div></div>)}
       {(chat.err || chat.promptError) && <div className="msg bad" role="alert">{chat.err || String(chat.promptError?.message ?? chat.promptError?.error?.message ?? '没发出去')}</div>}
     </div>
+    {w.blocked && (w.blocked.wait || phase?.state !== 'run') && <div className={`msg now ${w.blocked.wait ? 'bad' : 'run'}`} role="alert">
+        <span className="nowdot"><I d={D.laptop} s={11} /></span>
+        <div className="grow"><b>{w.blocked.wait ? `Unity 在等你：${w.blocked.hint}` : w.blocked.busy ? `Unity 正在忙，命令先等着` : w.blocked.windows.length ? 'Unity 弹出了一个窗口' : 'Unity 暂时不接命令'}</b>
+          <small>{w.blocked.windows.length ? `窗口：「${w.blocked.windows.join('」「')}」` : '多半是弹了窗等人处理，或者窗口被挪到了别的桌面'}。处理完自动接着往下走。</small></div>
+        <button className="solid small" onClick={acts.front}>切到 Unity</button>
+      </div>}
     {phase && phase.state !== 'soon' && <div className={`msg now ${phase.state}`} role="status">
         {phase.state === 'run' ? <i className="spin" /> : <span className="nowdot"><I d={phase.state === 'bad' ? D.x : D.laptop} s={11} /></span>}
         <div className="grow"><b>{phase.title}</b>{phase.sub && <small>{phase.sub}</small>}</div>
@@ -644,7 +650,7 @@ function Desk({ slug, s, w, load, err, setFast, envOpen, side, setSide, renamed 
       <header className="whead"><h1>{w.world.title}</h1><p>{[w.world.audience && `给${w.world.audience}`, w.pitch].filter(Boolean).join('　·　') || '十分钟互动课'}</p></header>
       <Steps steps={steps} cur={cur} pop={pop} setPop={setPop} />
       {(err || aerr) && <p className="err" role="alert">{err || aerr}</p>}
-      <ChatPane w={w} chat={chat} seeing={p.touched && side && tab !== 'props' ? tl.items[p.at] : undefined} say={say} setSay={setSay} phase={phase} acts={{ retry, fix, log: () => setLogOpen(true), env: envOpen }} />
+      <ChatPane w={w} chat={chat} seeing={p.touched && side && tab !== 'props' ? tl.items[p.at] : undefined} say={say} setSay={setSay} phase={phase} acts={{ retry, fix, log: () => setLogOpen(true), env: envOpen, front: () => void act('front') }} />
     </div>
     {side && <aside className="side" aria-label="侧栏">
       <nav className="side-tabs" role="tablist">

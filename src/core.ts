@@ -213,6 +213,38 @@ export async function editorFor(dir: string): Promise<{ port: number; state: str
   } catch { return undefined }
 }
 
+/**
+ * 编辑器不接命令时，看看它是不是弹了窗在等人：按工程路径找这个世界的 Unity 进程，读它的窗口标题。
+ * 读标题要“辅助功能”权限（System Events）；读不到就只返回进程号，页面照样能把 Unity 切到前面。
+ * 插件生成的世界不带 Unity AI Assistant，不会弹 MCP 连接授权；装了它的工程（比如原工程）才会。
+ */
+export interface Blocked { pid: number; windows: string[]; wait?: string; busy?: string; hint?: string }
+const PANELS = /^(Package Manager|Project Settings|Preferences|Console|Inspector|Hierarchy|Project|Game|Scene|Build Profiles|Build Settings|Animation|Animator|Lighting|Services|Unity)$/
+const WAIT = /MCP|Connection|Error|Safe Mode|Consent|API Update|Non-Matching|Licen|Sign ?in|Warning|Fatal|Allow|Failed|Crash|Save|Upgrade/i
+const BUSY = /Reloading|Hold on|Importing|Compiling|Building|Progress|Refresh|Domain/i
+const blockedCache = new Map<string, { at: number; v?: Blocked }>()
+export async function editorBlocked(dir: string): Promise<Blocked | undefined> {
+  const c = blockedCache.get(dir); if (c && Date.now() - c.at < 8000) return c.v
+  const ps = (await out('/bin/ps', ['-axo', 'pid=,command='], 5000)) ?? ''
+  const want = resolve(dir).toLowerCase()
+  const line = ps.split('\n').find(l => /Unity\.app\/Contents\/MacOS\/Unity /.test(l) && !/AssetImportWorker|-batchmode/.test(l) && l.toLowerCase().includes(`-projectpath ${want}`))
+  let v: Blocked | undefined
+  if (line) {
+    const pid = Number(line.trim().split(/\s+/)[0])
+    const names = (await out('/usr/bin/osascript', ['-e', 'with timeout of 5 seconds', '-e', `tell application "System Events" to get name of every window of (first process whose unix id is ${pid})`, '-e', 'end timeout'], 7000)) ?? ''
+    const windows = names.split(', ').map(x => x.trim()).filter(x => x && !/ - Unity /.test(x) && !PANELS.test(x))
+    const wait = windows.find(x => WAIT.test(x)), busy = windows.find(x => BUSY.test(x))
+    const hint = wait && /MCP|Connection|Allow/i.test(wait) ? '一个连接授权在等你点 Allow（允许）' : wait && /Package Manager Error/i.test(wait) ? '取包出了错，点 Retry（重试）通常就好' : wait ? '有个窗口在等你处理' : busy ? '它正在忙，通常等一会儿就好' : windows.length ? '它弹出了一个窗口' : undefined
+    v = { pid, windows, ...(wait ? { wait } : {}), ...(busy ? { busy } : {}), ...(hint ? { hint } : {}) }
+  }
+  blockedCache.set(dir, { at: Date.now(), v }); return v
+}
+/** 把这个世界的 Unity 切到最前面（不需要额外权限）。 */
+export function frontEditor(pid: number) {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error('没有这个编辑器')
+  execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}).activateWithOptions(3)`])
+}
+
 // --until-ready：编辑器能接命令了才返回；第一次打开要从 GitHub 取 PICO XR SDK、导入全部资源
 // 同一时间只让一个编辑器去 GitHub 取包：两个工程同时取 PICO XR SDK 时，Unity 的包管理会撞车（git update-ref … nonexistent object），
 // 弹出“Unity Package Manager Error”。锁放在用户级缓存目录，桌面版和别的 DSH 实例共用；持锁进程不在了就清掉。
@@ -351,9 +383,10 @@ export async function scriptStatus(o: Options, dir: string) {
 export async function worldView(o: Options, dir: string, depsOk = true) {
   const heads = (await devices()).devices.filter(d => d.state === 'device').map(d => d.serial)
   const [check, script, editor] = await Promise.all([py(o, dir, ['tools/world.py', 'check']).then(r => asJson(r.stdout)), scriptStatus(o, dir), editorFor(dir)])
+  const blocked = !editor || editor.state !== 'ready' ? await editorBlocked(dir) : undefined
   const w = readWorld(dir)
   const apk = join(dir, 'Builds', `${w.slug}.apk`)
-  return { world: w, check, script, editor, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), preview: previewShots(dir), written: w.from !== 'starter' || courseChangedAt(dir) > new Date(w.created).getTime() + 2000, auto: autoState(dir, { depsOk, editor: !!editor, heads }), ship: { ...readShip(dir), heads, protected: PROTECTED_PACKAGES.includes(w.packageId) }, apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
+  return { world: w, check, script, editor, blocked: blocked && (blocked.windows.length || (editor && editor.state !== 'ready')) ? blocked : undefined, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), preview: previewShots(dir), written: w.from !== 'starter' || courseChangedAt(dir) > new Date(w.created).getTime() + 2000, auto: autoState(dir, { depsOk, editor: !!editor, heads }), ship: { ...readShip(dir), heads, protected: PROTECTED_PACKAGES.includes(w.packageId) }, apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
     running: [...jobs.values()].filter(j => j.cwd === dir && j.state === 'running').map(j => ({ id: j.id, title: j.title, kind: j.kind, started: j.started })),
     pitch: w.pitch ?? worldMdField(dir, '一句话'), locked: existsSync(join(dir, 'Library')) || !!editor }
 }

@@ -63,6 +63,7 @@ export function apply(ctx: Context, config: Config): void {
       if (route === 'api/ask') return send(res, 200, { ...core.agentMessage(dir, b), mark: core.ASK_MARK })
       if (route === 'api/session') return send(res, 200, core.setSession(dir, String(b.session ?? '')))
       if (route === 'api/prompts') return send(res, 200, await core.voicePrompts(o, dir))
+      if (route === 'api/front') { const v = await core.editorBlocked(dir); core.frontEditor(Number(v?.pid ?? (await core.editorFor(dir))?.pid)); return send(res, 200, {}) }
       if (route === 'api/reveal') { execFile('/usr/bin/open', ['-R', join(dir, String(b.path ?? 'world.json'))]); return send(res, 200, {}) }
       send(res, 404, { error: '没有这个地址' })
     } catch (e) { send(res, 400, failure(e)) }
