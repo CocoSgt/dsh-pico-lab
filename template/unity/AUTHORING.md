@@ -8,7 +8,7 @@
 |---|---|---|
 | `WORLD.md` | 课纲：对象、声音、每章的动作和要讲清的事 | 先写它 |
 | `SCRIPT.md` | 台词表，每句旁白一行，唯一来源 | 写课时改 |
-| `Assets/PicoWorld/Scripts/Course/Course.cs` | 课名、章节顺序、远景里飘的句子 | 写课时改 |
+| `Assets/PicoWorld/Scripts/Course/Course.cs` | 课名、背景主题（Theme）、章节顺序、远景里的句子 | 写课时改 |
 | `Assets/PicoWorld/Scripts/Course/Ch*.cs` | 每章一个类 | 写课时改 |
 | `Assets/PicoWorld/Resources/Narration/<key>.wav` | 每句旁白一个文件，名字就是台词的 key | 生成后放进来 |
 | `Assets/PicoWorld/Scripts/Core/` | 课程框架：Lesson、Art、手、可交互物、背景 | 一般不改 |
@@ -49,7 +49,9 @@ public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英�
 
 写完把类名加进 `Course.cs` 的 `Order`。
 
-**开场（序幕）**：类名以 `ChIntro` 开头的章节是序幕（或覆写 `public override bool Prelude => true`）：没有标题卡、不占章节编号，直接从暗处亮起。放在 `Order` 第一个。示例《走进大模型》的 `ChIntro` 是一段不念课名、只用画面和三句旁白讲完全貌的开场，等观众伸手碰一下光点才进第一章。
+**开场（序幕）**：类名以 `ChIntro` 开头的章节是序幕（或覆写 `public override bool Prelude => true`）：没有标题卡、不占章节编号，直接从暗处亮起。放在 `Order` 第一个。开场要短（十几秒）、直入主题：一句话点题，一个属于这个主题的画面，然后标题来到手边，推开它就进第一节。示例《走进大模型》的开场只有一句“今天，一起来看看大模型的原理。”，画面里一句诗被切词、变成数、算出下一个字，约十秒。
+
+**不写起步课**：不要有“教你怎么用”的章节（碰一下方块、捏一下、搬一下的练习），旁白里也不教操作。观众会玩很多个世界，每个都先教一遍只会冗长。第一节就讲内容，交互靠下面“等手”的分级提示让人下意识就会。
 
 ### 能用的东西
 
@@ -66,18 +68,19 @@ public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英�
   - `Dial`：捏住转腕，`value` 0..1。
 - **画面**（`Core/Art.cs`，规范见 `ART.md`）：`Art.Tile` 字牌、`Art.Plate` 圆角底板、`Art.Label` 文字、`Art.Rule` 细光线、`Art.Stroke` 连线、`Art.Slab` 圆角块；颜色只用色板（`Art.Slate`、`Art.Paper`、`Art.Amber`、`Art.Azure`…），发光只给细的东西（`Art.Lit`）；动效 `Art.Arrive`、`Art.Leave`、`Art.Tween`、`Art.Breath`。`Burst.Spawn` 一小撮光尘，`Wobble` 被戳时弹一下。
 - **音效**：`L.Sfx("snap" | "pop" | "whoosh" | "error" | "done", pitch, volume)`，文件在 `Resources/SFX`（`tools/make_sfx.py` 合成）。
-- **背景**：远景三圈很淡的句子来自 `Course.BackdropLines`；中景星尘、天空由 WorldSetup 生成；背景音乐是 `Resources/Audio/ambient.wav`（自带一段 -18 LUFS 的无缝循环，想换就覆盖它，或用 `tools/make_ambient.py` 合成）。
+- **背景**：`Course.Theme` 选整个空间的样子，跟着主题走，不要默认夜空：`Nature`（自然：天光、远山、草籽，适合四季、植物、地理）、`Blueprint`（蓝图：深蓝网格和尺寸线，适合机械、物理、工程）、`Chalkboard`（黑板：粉笔线和涂写，适合数学、语文、历史）、`Ocean`（深海：光柱、上浮颗粒，适合海洋、生物、水）、`Night`（夜空：星尘和远处的句子，适合宇宙、语言、AI）。各主题什么样见 ART.md。远景里的淡字来自 `Course.BackdropLines`，换成这个主题里的词句；天空、中景粒子由 WorldSetup 按主题生成；背景音乐是 `Resources/Audio/ambient.wav`（自带一段 -18 LUFS 的无缝循环，想换就覆盖它，或用 `tools/make_ambient.py` 合成）。
 
 ### 课的调性（这套框架默认的）
 
 - 像科普纪录片：旁白只陈述、引导视线和动作，平静克制；不打招呼、不提问卖萌、不拍手庆祝、不卡通。
+- 直入主题：开场一句话点题，第一节就讲内容；不设教操作的章节。
 - 每一章的关键一步必须由手完成，**动作本身就是那个概念**（搬是归类，推是经过，拧是调参数）。不动手，旁白不往下讲。
 - 一屏只有一处琥珀色：“现在看这里 / 现在碰这里”。
 - 术语照讲，先用人话讲明白，再给名字。
 
 ## 流程
 
-1. 写 `WORLD.md` 课纲、`SCRIPT.md` 台词表。
+1. 写 `WORLD.md` 课纲（4–8 节，每节一个动作）、`SCRIPT.md` 台词表；在 `Course.cs` 选 `Theme`。
 2. 写章节代码，`Course.cs` 排顺序。
 3. `python3 tools/world.py check`：台词表、代码、录音三方核对（key 重复、字幕不一致、缺录音）。
 4. `tools/autoplay.sh`：在打开的 Unity 编辑器里自动试玩整堂课（等手的地方用模拟手靠近、虚影手示范，再自动跳过；3 倍速，静音；有 cue 的等待多截 `_near`、`_ghost` 两张），每句旁白截一张图到 `Builds/autoplay/`，最后给出 `report.json` 和控制台错误。**看截图**：字幕有没有压住要碰的东西、东西是不是在伸手范围、一屏是不是只有一处琥珀。

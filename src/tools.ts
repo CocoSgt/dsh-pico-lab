@@ -5,9 +5,10 @@ import type { Options } from './core.ts'
 export const GUIDE = `PICO Lab（PICO 世界工坊）：用一套现成框架搭“能走进去的世界”——在 PICO 头显里上的一堂十分钟互动课（Unity ${core.UNITY_VERSION} + PICO XR SDK），一章一章往下走，纪录片式旁白引导，每章关键一步由观众的手完成（碰、捏、搬、推、拧），然后装进头显。自带示例《走进大模型》（11 章，给大学文科生讲大模型原理）。
 流程：
 1. pico_world_setup 查依赖；缺的按 next 一个个装（action=install，每次装都会问用户）。Homebrew、git 命令行工具、Unity 账号和许可要用户自己做：把 manual 原样告诉用户。
-2. pico_world_create 从模板生成一个世界（from=starter 是两章起步课，from=llm-lesson 是完整示例）。slug 用英文。
+2. pico_world_create 从模板生成一个世界（from=starter 只有一段开场骨架，课由你来写；from=llm-lesson 是完整示例）。slug 用英文。
 3. pico_world_open 在 Unity 里打开（第一次要从 GitHub 取 PICO XR SDK、导入资源，十来分钟，用 pico_world_jobs 等）。
 4. 写课：先读世界目录里的 AUTHORING.md（框架用法、调性）和 ART.md（美术规范），写 WORLD.md 课纲、SCRIPT.md 台词表、Assets/PicoWorld/Scripts/Course/ 里的章节和 Course.cs。用你的文件工具改这些文件。
+   写课的三条硬规矩：① 直入主题——开场一句话点题、一个画面，然后直接进第一节讲内容；不写“教你怎么用”的章节（碰一下、捏一下、搬一下的练习），旁白里也不教操作，交互要让人下意识就会（物件迎向手、自己比划，久等才有虚影手和一句邀请）。② 背景跟主题走：Course.cs 的 Theme 选 Nature（自然）、Blueprint（蓝图）、Chalkboard（黑板）、Ocean（深海）、Night（夜空）里最贴的，BackdropLines 换成主题里的词句；不要默认星空。③ 每节的关键一步由手完成，动作本身就是那个概念。
 5. pico_world_check 核对台词表、代码、录音；pico_world_autoplay 在编辑器里自动试玩整堂课，看 report 和截图（截图是图片文件，能看就看），改到没有错误。
 6. 配音（花积分，必须先问用户、用户明确同意才生成）：pico_world_voice action=prompts 得到每章一段 Seed Audio 1.5 提示词。有 creation_generate 工具（DSH 创作台）就用它：connection=libtv、model=libtv-seed-audio-1.5、mode=zh、prompt 原样、refs=[{src: voiceRef, role:"reference"}]（第一章还没有 voiceRef 时不带）；没有就请用户在 LibTV 网页上生成后把文件给你。拿到整章音频后 pico_world_voice action=split 按停顿切成每句一个文件、whisper 核对、统一到 -16 LUFS。第一章满意后截一句做 audio-src/voice_ref.wav，后面各章都用它，全程一个声音。
 7. pico_world_deploy 打包装进头显（会问用户）。头显要开发者模式、USB 连上；启动后请用户在头显里确认安全边界。
@@ -26,7 +27,7 @@ export function createTools(o: Options): Tool[] {
       ask: a => a?.action === 'install' ? `安装 ${a.dep}（会下载并改动这台电脑上的软件）` : undefined,
       parameters: obj([], { action: { type: 'string', enum: ['check', 'install'] }, dep: str }),
       async execute(a) { if (a.action === 'install') return jobView(await core.installDep(o, String(a.dep))); return { ...(await core.checkDeps(o)), worldsDir: o.worldsDir } } },
-    { name: 'pico_world_create', title: 'PICO 世界：新建', kind: 'edit', description: '从模板生成一个新世界的 Unity 工程（框架、部署、自动试玩、字体烘焙、旁白工具都带上）。from=starter 两章起步课（碰、搬），from=llm-lesson 是完整示例《走进大模型》。',
+    { name: 'pico_world_create', title: 'PICO 世界：新建', kind: 'edit', description: '从模板生成一个新世界的 Unity 工程（框架、部署、自动试玩、字体烘焙、旁白工具都带上）。from=starter 只有一段直入主题的开场骨架（背景按课名猜一个主题），课由你按写课规矩写；from=llm-lesson 是完整示例《走进大模型》。',
       parameters: obj(['title', 'slug'], { title: { ...str, description: '课名，如“光合作用”' }, slug: { ...str, description: '英文目录名，如 photosynthesis' }, from: { type: 'string', enum: [...core.EXAMPLE_IDS] }, audience: { ...str, description: '给谁上' }, pitch: { ...str, description: '一句话：这堂课让人弄懂什么' }, packageId: { ...str, description: 'Android 包名，默认 com.picoworld.<slug>' }, company: str, dir: { ...str, description: '放在哪（默认世界目录下）' } }),
       async execute(a) { return core.createWorld(o, a) } },
     { name: 'pico_world_list', title: 'PICO 世界：列表', kind: 'read', description: '列出已有的世界（目录、包名、有没有在 Unity 里打开过、有没有打好的 APK），以及连着的头显。',

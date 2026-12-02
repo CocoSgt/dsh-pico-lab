@@ -538,7 +538,7 @@ function Props({ w, s, changed }: { w: any; s: any; changed(slug: string): void 
     <Field label="包名" value={info.packageId} save={save('packageId')} mono lock={lock} hint={lock ? undefined : '头显里用它区分应用'} />
     <Field label="安装包另存到" value={info.apkDir ?? ''} save={save('apkDir')} mono hint={`每次打包后抄一份到这个文件夹，比如 ~/Desktop。不填就只放在世界目录的 Builds 里`} />
     <dl>
-      <dt>模板</dt><dd>{info.from === 'llm-lesson' ? '示例《走进大模型》' : '起步课（两章：碰、搬）'}</dd>
+      <dt>模板</dt><dd>{info.from === 'llm-lesson' ? '示例《走进大模型》' : '一句话新建'}</dd>
       <dt>创建</dt><dd>{when(info.created)}</dd>
       <dt>位置</dt><dd className="path">{info.dir}</dd>
       <dt>世界都放在</dt><dd className="path">{s.worldsDir}<small>在 DSH 的 设置 → 插件 → PICO Lab 里改，改完新建的世界放到新位置</small></dd>
@@ -572,6 +572,12 @@ function Desk({ slug, s, w, load, err, setFast, envOpen, side, setSide, renamed 
   const now = useNow(!!job || !!w.auto?.settling)
   const tl = useMemo(() => timeline(w), [(w.autoplay?.screenshots ?? []).join(), (w.preview ?? []).join(), JSON.stringify(w.script ?? null)])
   const p = usePlayer(tl.items, slug), chat = useChat(w, () => void load())
+  // 一句话建好的世界，马上交给 Agent 按这句话写整堂课（直入主题、按主题选背景）；每个世界只自动发一次
+  useEffect(() => {
+    if (w.written || w.world.from !== 'starter' || w.world.session || !chat.can || chat.running || chat.sending) return
+    if (store.get(`autowrite.${slug}`)) return
+    store.set(`autowrite.${slug}`, '1'); void chat.send({ kind: 'write' })
+  }, [slug, w.written, !!w.world.session, chat.can])
   const act = (route: string, body: any = {}) => { setAerr(''); return post(route, { slug, ...body }).then(r => { if (r.job) setIds(x => [...new Set([...x, r.job])]); void load() }, e => setAerr(e.message)) }
 
   // the flow runs by itself: open Unity, play the lesson, play again when the course changed. Voice and headset never start on their own.
@@ -620,8 +626,8 @@ function Desk({ slug, s, w, load, err, setFast, envOpen, side, setSide, renamed 
     { id: 'open', name: '准备 Unity', mark: mark('open', w.editor ? 'done' : 'todo'), note: phase?.kind === 'open' ? (phase.state === 'run' ? used : phase.state === 'env' ? `差 ${e.need.length || 1} 样` : phase.state === 'bad' ? '没成功' : undefined) : undefined,
       body: <><p>{phase?.kind === 'open' ? (phase.state === 'bad' ? phase.sub : phase.state === 'env' ? `还差：${e.need.map((d: any) => d.name).join('、') || '环境'}。补齐后自动继续。` : `${phase.title}。${phase.sub}。`) : w.editor ? '编辑器开着，试玩和打包随时能做。' : '试玩和打包要用 Unity 编辑器。需要的时候会自动打开，不用管它。'}</p>
         <div className="acts">{phase?.kind === 'open' && phase.state === 'bad' ? badActs : phase?.kind === 'open' && phase.state === 'env' ? <button className="solid small" onClick={() => { setPop(undefined); envOpen() }}><I d={D.laptop} s={13} />补齐环境</button> : phase?.kind === 'open' && phase.state === 'run' ? logBtn : null}</div></> },
-    { id: 'write', name: '写课', mark: chat.running ? 'run' : w.written ? 'done' : 'todo', note: chat.running ? 'Agent 在改' : w.written ? undefined : '还是起步课',
-      body: <><p>{w.written ? '章节和台词由对话里的 Agent 来改。戴上头显看完，回来把想法直接说给它。' : '现在还是起步课的两章。在对话里告诉 Agent 想讲什么，或者让它按课纲把整堂课写出来。'}</p>
+    { id: 'write', name: '写课', mark: chat.running ? 'run' : w.written ? 'done' : 'todo', note: chat.running ? 'Agent 在写' : w.written ? undefined : '还没写',
+      body: <><p>{w.written ? '章节和台词由对话里的 Agent 来改。戴上头显看完，回来把想法直接说给它。' : '现在只有开场。建好世界时已经让 Agent 按你那句话写整堂课；没开始的话，在对话里说一句想讲什么就行。'}</p>
         <div className="acts">{!w.written && <button className="solid small" disabled={chat.sending || !chat.can} onClick={() => tell('write')}><I d={D.pen} s={13} />让 Agent 写整堂课</button>}</div></> },
     { id: 'voice', name: '配音', mark: voicedAll ? 'done' : 'todo', note: lines.length ? `${voiced}/${lines.length}` : undefined,
       body: <><p>{lines.length ? `${voiced} / ${lines.length} 句有录音。` : '还没有台词。'}配音要花 LibLib 积分，Agent 会先在对话里问你，你同意了才生成。没配音时课也能上，字幕按字数停留。</p>
@@ -640,7 +646,7 @@ function Desk({ slug, s, w, load, err, setFast, envOpen, side, setSide, renamed 
             : <button className="solid small" disabled={!!job || !heads.length} data-tip={!heads.length ? '还没连上头显' : '打包、装进头显并启动'} onClick={() => { setPop(undefined); void act('deploy') }}><I d={D.send} s={13} />现在装</button>}
           <button className="line small" disabled={!!job} data-tip="只打出安装包，不往头显上装" onClick={() => { setPop(undefined); void act('deploy', { buildOnly: true }) }}><I d={D.box} s={13} />只打包</button>
           {phase?.kind === 'deploy' && phase.state === 'run' && logBtn}</div>}
-        <label className="toggle wide" data-tip="课改完、电脑上自检走通之后，自动打包；正好连着一台头显就装进去并启动。起步课原样不装"><input type="checkbox" checked={shipOn} onChange={ev => setShip(ev.target.checked)} /><i />改完自动装进头显</label></> },
+        <label className="toggle wide" data-tip="课改完、电脑上自检走通之后，自动打包；正好连着一台头显就装进去并启动。还没写的课不装"><input type="checkbox" checked={shipOn} onChange={ev => setShip(ev.target.checked)} /><i />改完自动装进头显</label></> },
   ]
   const cur = steps.find(x => x.mark === 'run' || x.mark === 'bad' || x.mark === 'warn')?.id ?? steps.find(x => x.mark === 'todo' && x.id !== 'ship')?.id
   const tabs: { id: Tab; name: string; n?: ReactNode }[] = [{ id: 'stage', name: '预演', n: live ? <i className="spin" /> : tl.frames ? `${tl.frames} 张` : undefined }, { id: 'course', name: '课程', n: lines.length ? `${lines.length} 句` : undefined }, { id: 'props', name: '属性' }]

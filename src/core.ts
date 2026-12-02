@@ -157,6 +157,17 @@ export function listWorlds(o: Options) {
 export const EXAMPLE_IDS = ['starter', 'llm-lesson'] as const
 export interface CreateArgs { title: string; slug: string; from?: (typeof EXAMPLE_IDS)[number]; audience?: string; pitch?: string; packageId?: string; company?: string; dir?: string }
 
+/** 课名和一句话 → 背景主题（Course.Theme）。只是起点，写课的 Agent 会按内容再定。 */
+export const THEMES = ['Night', 'Nature', 'Blueprint', 'Chalkboard', 'Ocean'] as const
+export function guessTheme(text: string): (typeof THEMES)[number] {
+  const t = String(text ?? '')
+  if (/海|鱼|鲸|珊瑚|潮|河流|湖|水循环|浮游|洋流/.test(t)) return 'Ocean'
+  if (/季|植物|光合|叶|花|种子|森林|草原|生态|动物|昆虫|天气|气候|雨|云|风|地理|山|火山|地震|土壤|农|四季|节气|月相|太阳/.test(t)) return 'Nature'
+  if (/机械|齿轮|杠杆|滑轮|电路|电磁|磁|电流|力学|物理|发动机|引擎|桥|建筑|结构|工程|机器人|芯片|传感|光学|透镜/.test(t)) return 'Blueprint'
+  if (/数学|几何|定理|公式|勾股|函数|方程|代数|分数|乘法|加法|概率|统计|微积分|诗|词|语文|作文|文学|历史|朝代|英语|语法|单词|哲学|经济/.test(t)) return 'Chalkboard'
+  return 'Night'
+}
+
 export function createWorld(o: Options, a: CreateArgs) {
   const slug = String(a.slug ?? '').trim().toLowerCase()
   if (!/^[a-z][a-z0-9-]{1,39}$/.test(slug)) throw new Error('slug 用英文小写字母、数字和连字符，字母开头，2–40 个字符（如 photosynthesis、tang-poetry）')
@@ -176,7 +187,8 @@ export function createWorld(o: Options, a: CreateArgs) {
   if (existsSync(join(dir, 'gitignore'))) renameSync(join(dir, 'gitignore'), join(dir, '.gitignore'))
   const course = join(dir, 'Assets/PicoWorld/Scripts/Course')
   mkdirSync(course, { recursive: true })
-  const sub = (s: string) => s.replaceAll('__TITLE__', title).replaceAll('__AUDIENCE__', a.audience ?? '（写清楚：谁来上这堂课，他们已经知道什么）').replaceAll('__PITCH__', a.pitch ?? '（这堂课让人真正弄懂的那一件事）')
+  const theme = guessTheme(`${title} ${a.pitch ?? ''}`)
+  const sub = (s: string) => s.replaceAll('__THEME__', theme).replaceAll('__TITLE__', title).replaceAll('__AUDIENCE__', a.audience ?? '（写清楚：谁来上这堂课，他们已经知道什么）').replaceAll('__PITCH__', a.pitch ?? '（这堂课让人真正弄懂的那一件事）')
   if (from === 'starter') {
     for (const f of readdirSync(join(TEMPLATE, 'starter/Course'))) writeFileSync(join(course, f), sub(readFileSync(join(TEMPLATE, 'starter/Course', f), 'utf8')))
     for (const f of ['SCRIPT.md', 'WORLD.md']) writeFileSync(join(dir, f), sub(readFileSync(join(TEMPLATE, 'starter', f), 'utf8')))
@@ -461,7 +473,7 @@ export interface AskArgs { kind?: 'ask' | 'write' | 'voice' | 'fix'; text?: stri
 export function agentMessage(dir: string, a: AskArgs): { message: string; say: string } {
   const w = readWorld(dir)
   let say = String(a.text ?? '').trim().slice(0, 4000)
-  if (a.kind === 'write') say = '按 WORLD.md 的课纲，把整堂课写出来。'
+  if (a.kind === 'write') say = `把「${w.title}」这堂课写出来。${w.audience ? `给${w.audience}。` : ''}${w.pitch ? `要让人弄懂：${w.pitch}。` : ''}`
   if (a.kind === 'voice') say = '给这堂课配音。先告诉我要生成几段、大约花多少积分，我同意后再生成。'
   if (a.kind === 'fix') {
     const j = a.job ? jobs.get(a.job) : undefined
@@ -473,9 +485,19 @@ export function agentMessage(dir: string, a: AskArgs): { message: string; say: s
     const shot = a.shot && /^[\w.-]{1,80}$/.test(a.shot) ? [join(dir, 'Builds/autoplay', a.shot), join(dir, 'Builds/preview', a.shot)].find(p => existsSync(p)) : undefined
     notes.push(`我正在看的是旁白 ${a.line} 这一句${shot ? `，画面截图在 ${shot}` : ''}。`)
   }
+  if (a.kind === 'write') notes.push(WRITE_RULES)
   if (a.first) notes.push(`这是 PICO Lab 里的世界「${w.title}」（${w.slug}），目录 ${dir}。改课之前先读目录里的 AUTHORING.md 和 ART.md；课的内容在 SCRIPT.md 和 Assets/PicoWorld/Scripts/Course/。改完用 pico_world_check 核对，再用 pico_world_autoplay 自动试玩，看截图把问题改掉。配音要花积分，没问过我不要生成；装进头显也先问我。`)
   return { say, message: notes.length ? `${say}${ASK_MARK}${notes.join('\n')}` : say }
 }
+/** 写一堂新课时交给 Agent 的规矩（作者 12-02：起步课冗长、背景千篇一律星空，两样都不要）。 */
+export const WRITE_RULES = [
+  '写法：',
+  '1. 先读 AUTHORING.md 和 ART.md，再按这句话写 WORLD.md 课纲（4–8 节，每节一个动作，动作本身就是那个概念），然后写 SCRIPT.md 和 Assets/PicoWorld/Scripts/Course/ 里的章节，排进 Course.cs 的 Order。',
+  '2. 直入主题：开场（ChIntro）一句话点题、一个画面，然后直接进第一节讲内容。不要写“教你怎么用”的章节（碰一下、捏一下、搬一下这种练习），也不要在旁白里教操作；交互要让人下意识就会：物件自己会迎向手、会比划，等久了才有虚影手示范和一句邀请。',
+  '3. 背景跟着主题走：在 Course.cs 的 Theme 选 Nature（自然）、Blueprint（蓝图）、Chalkboard（黑板）、Ocean（深海）或 Night（夜空）里最贴的一个，BackdropLines 换成这个主题里的词句。不要默认用星空。',
+  '4. 写完用 pico_world_check 核对，用 pico_world_autoplay 自动试玩，看截图把问题改掉。配音要花积分，没问过我不要生成；装进头显由页面自动做，你不用管。',
+].join('\n')
+
 /** 这个世界在 DSH 里的会话（页面第一次发消息时创建）。 */
 export function setSession(dir: string, session: string) {
   if (!/^[\w.:-]{1,120}$/.test(session)) throw new Error('会话编号不对')

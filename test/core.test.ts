@@ -10,6 +10,11 @@ const tmp = mkdtempSync(join(tmpdir(), 'pico-world-test-'))
 const o = { worldsDir: join(tmp, 'worlds'), dataDir: join(tmp, 'data') }
 process.on('exit', () => rmSync(tmp, { recursive: true, force: true }))
 
+test('guessTheme: the background follows the subject', () => {
+  assert.equal(core.guessTheme('为什么会有四季'), 'Nature'); assert.equal(core.guessTheme('杠杆和滑轮'), 'Blueprint'); assert.equal(core.guessTheme('勾股定理'), 'Chalkboard')
+  assert.equal(core.guessTheme('鲸鱼怎么呼吸'), 'Ocean'); assert.equal(core.guessTheme('走进大模型'), 'Night')
+})
+
 test('starter world: placeholders filled, script and code agree', async () => {
   const w = core.createWorld(o, { title: '光合作用', slug: 'photosynthesis', audience: '初中生' })
   assert.equal(w.packageId, 'com.picoworld.photosynthesis')
@@ -17,14 +22,18 @@ test('starter world: placeholders filled, script and code agree', async () => {
   assert.match(ps, /productName: "\\u5149\\u5408\\u4F5C\\u7528"/)
   assert.match(ps, /Android: com\.picoworld\.photosynthesis/)
   assert.doesNotMatch(ps, /__[A-Z_]+__/)
-  assert.match(readFileSync(join(w.dir, 'Assets/PicoWorld/Scripts/Course/Course.cs'), 'utf8'), /Title = "光合作用"/)
+  const cs = readFileSync(join(w.dir, 'Assets/PicoWorld/Scripts/Course/Course.cs'), 'utf8')
+  assert.match(cs, /Title = "光合作用"/)
+  assert.match(cs, /Theme = Theme\.Nature;/)   // the background follows the subject, not the night sky by default
+  assert.doesNotMatch(cs, /__[A-Z_]+__/)
+  assert.ok(!existsSync(join(w.dir, 'Assets/PicoWorld/Scripts/Course/Ch0Touch.cs')))   // no lesson on how to use the hands
   assert.match(readFileSync(join(w.dir, 'WORLD.md'), 'utf8'), /初中生/)
   assert.ok(existsSync(join(w.dir, '.gitignore')) && !existsSync(join(w.dir, 'gitignore')))
   const c = await core.checkWorld(o, w.dir)
   assert.equal(c.check.ok, true, JSON.stringify(c.check))
-  assert.equal(c.check.missingNarration.length, 6)
+  assert.equal(c.check.missingNarration.length, 2)
   const v = await core.voicePrompts(o, w.dir)
-  assert.equal(v.prompts.length, 2)
+  assert.equal(v.prompts.length, 1)
   assert.match(v.prompts[0].prompt, /旁白（同一位/)   // no voice_ref yet: the first chapter describes the voice
 })
 
