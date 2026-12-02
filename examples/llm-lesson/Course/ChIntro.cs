@@ -20,6 +20,11 @@ namespace PicoWorld
 
         const string Byline = "by 赛博禅心";
 
+        // pace: the opening is a glance at the whole machine, not a lesson — everything runs at about three times
+        // the speed it was first built at (K), the title a little under twice (KT)
+        const float K = 0.33f, KT = 0.45f;
+        static WaitForSeconds W(float k, float s) => new WaitForSeconds(k * s);
+
         // the line the whole lesson follows, with its real ids (same as chapter 1), and how the poem goes on
         static readonly string[] Toks = { "床", "前", "明", "月", "光", "，", "疑", "是", "地", "上" };
         static readonly int[] Ids = { 47903, 7660, 11071, 3181, 20244, 979, 59785, 3221, 5557, 4286 };
@@ -92,11 +97,14 @@ namespace PicoWorld
             BuildPanes();
             BuildCaret();
             StartCoroutine(Tick());
-            yield return new WaitForSeconds(0.5f);
+            yield return new WaitForSeconds(0.3f);
 
-            // two beats: the line becomes numbers; the numbers become the next token, and the poem writes itself
-            yield return Act(CutAndEmbed(), "i_a", "一句话，先切成词元，再变成一串串数。");
-            yield return Act(Seq(LayersAndOutput(), AppendAndLoop()), "i_b", "这些数穿过一层又一层，算出下一个词元。");
+            // the whole machine in one wordless run of under ten seconds — the line becomes numbers, the numbers
+            // become the next token, and the poem writes itself — then the title, and one line that names the day
+            yield return CutAndEmbed();
+            yield return LayersAndOutput();
+            yield return AppendAndLoop();
+            StartCoroutine(L.Say("i_topic", "今天，一起来看看大模型的原理。", 0.2f));
             yield return TitleCard();
             yield return StartGate();
         }
@@ -119,41 +127,37 @@ namespace PicoWorld
         {
             // the line comes out of the river: far, dim and to one side, it glides to the middle and turns paper white
             var from = new Vector3(0.7f, 0.2f, 1.5f);
-            float sentenceW = N * TightPitch;
             var under = Art.Rule(_poem, new Vector3(0, -0.036f, 0), 1f, 0.0016f, Art.Lit(Art.Amber));
             under.enabled = false;
-            yield return Art.Tween(1.7f, t =>
+            yield return Art.Tween(K * 1.7f, t =>
             {
                 float e = Art.EaseOut(t);
                 _poem.localPosition = Vector3.Lerp(from, Vector3.zero, e);
                 foreach (var tile in _tiles) tile.label.alpha = Mathf.Lerp(0f, 1f, Mathf.Clamp01(t * 1.4f)) * Mathf.Lerp(0.45f, 1f, e * e);
             });
             // chosen: the one amber rule under it (chapter 0)
-            under.enabled = true;
-            L.Sfx("pop", 0.9f, 0.5f);
-            yield return Art.Tween(0.45f, k => SetX(under.transform, sentenceW * 0.34f * Art.EaseOut(k)));
-            yield return new WaitForSeconds(0.45f);
+            // (no underline beat here: the opening only glances at chapter 0)
 
             // cut: amber hairlines fall between the characters, left to right
             var cutMat = Art.Flat(Art.Lit(Art.Amber));
             var cuts = new Transform[N - 1];
-            StartCoroutine(Art.Tween(0.3f, k => SetX(under.transform, sentenceW * 0.34f * (1 - k))));
+
             for (int i = 0; i < N - 1; i++)
             {
                 var c = Art.Prim(PrimitiveType.Cube, _poem, new Vector3((TightX(i) + TightX(i + 1)) * 0.5f, 0, -0.002f),
                     new Vector3(0.0014f, 0.001f, 0.0014f), cutMat).transform;
                 cuts[i] = c;
-                StartCoroutine(Art.Tween(0.16f, k => SetY(c, 0.05f * Art.EaseOut(k))));
+                StartCoroutine(Art.Tween(K * 0.16f, k => SetY(c, 0.05f * Art.EaseOut(k))));
                 if (i % 2 == 0) L.Sfx("snap", 0.9f + 0.03f * i, 0.35f);
-                yield return new WaitForSeconds(0.055f);
+                yield return W(K, 0.055f);
             }
             under.enabled = false;
-            yield return new WaitForSeconds(0.2f);
+            yield return W(K, 0.2f);
 
             // the pieces move apart and each becomes a token tile (chapter 1)
             L.Sfx("whoosh", 1.1f, 0.6f);
             foreach (var tile in _tiles) { tile.body.enabled = true; tile.body.transform.localScale = Vector3.one * 0.2f; }
-            yield return Art.Tween(0.75f, t =>
+            yield return Art.Tween(K * 0.75f, t =>
             {
                 for (int i = 0; i < N; i++)
                 {
@@ -178,10 +182,10 @@ namespace PicoWorld
             for (int i = 0; i < N; i++)
             {
                 _ids[i].alpha = 1;
-                StartCoroutine(Art.Arrive(_ids[i].transform, 0.3f, 0.008f));
-                yield return new WaitForSeconds(0.045f);
+                StartCoroutine(Art.Arrive(_ids[i].transform, K * 0.3f, 0.008f));
+                yield return W(K, 0.045f);
             }
-            yield return new WaitForSeconds(0.75f);
+            yield return W(K, 0.75f);
 
             // each number becomes a point, and the point opens into a strip of numbers (chapters 2 and 6)
             Retarget(0);
@@ -189,9 +193,9 @@ namespace PicoWorld
             {
                 StartCoroutine(ToVector(i));
                 if (i % 3 == 0) L.Sfx("pop", 1f + 0.04f * i, 0.3f);
-                yield return new WaitForSeconds(0.07f);
+                yield return W(K, 0.07f);
             }
-            yield return new WaitForSeconds(0.8f);
+            yield return W(K, 0.8f);
         }
 
         IEnumerator ToVector(int i)
@@ -204,7 +208,7 @@ namespace PicoWorld
             var tileFrom = tile.transform.localPosition;
             var tileTo = new Vector3(WideX(i), ColY - ColHalf - 0.034f, 0);
             dot.gameObject.SetActive(true);
-            yield return Art.Tween(0.4f, t =>
+            yield return Art.Tween(K * 0.4f, t =>
             {
                 float e = WorldKit.EaseInOut(t);
                 id.transform.localPosition = Vector3.Lerp(idFrom, centre, e);
@@ -219,7 +223,7 @@ namespace PicoWorld
             tile.body.enabled = false;
             id.gameObject.SetActive(false);
             _growTo[i] = 1f;
-            yield return Art.Tween(0.35f, t => dot.localScale = Vector3.one * (0.013f * (1f - t)));
+            yield return Art.Tween(K * 0.35f, t => dot.localScale = Vector3.one * (0.013f * (1f - t)));
             dot.gameObject.SetActive(false);
         }
 
@@ -231,28 +235,28 @@ namespace PicoWorld
             for (int i = 0; i < PaneCount; i++)
             {
                 var p = _panes[i];
-                StartCoroutine(Art.Tween(0.4f, k => p.alpha = k));
-                yield return new WaitForSeconds(0.06f);
+                StartCoroutine(Art.Tween(K * 0.4f, k => p.alpha = k));
+                yield return W(K, 0.06f);
             }
             StartCoroutine(Lesson.FadeText(_counter, 0, 1, 0.3f));
-            yield return new WaitForSeconds(0.35f);
+            yield return W(K, 0.35f);
 
             _poem.SetParent(_stack, false);   // the characters travel with their strips
             L.Sfx("whoosh");
             Vector3 a = Vector3.zero, b = PaneStep * PaneCount;
             int crossed = 0;
-            yield return Art.Tween(2.0f, t =>
+            yield return Art.Tween(K * 2.0f, t =>
             {
                 _stack.localPosition = Vector3.Lerp(a, b, WorldKit.EaseInOut(t));
                 while (crossed < PaneCount && _stack.localPosition.z >= _panes[crossed].t.localPosition.z) Cross(crossed++);
             });
             while (crossed < PaneCount) Cross(crossed++);
             Burst.Spawn(_stack.position, Art.Azure, 16);
-            yield return new WaitForSeconds(0.3f);
+            yield return W(K, 0.3f);
 
             // the sheets fade behind it and the result comes back to the front
             StartCoroutine(Lesson.FadeText(_counter, 1, 0, 0.4f));
-            yield return Art.Tween(0.85f, t =>
+            yield return Art.Tween(K * 0.85f, t =>
             {
                 _stack.localPosition = Vector3.Lerp(b, a, WorldKit.EaseInOut(t));
                 foreach (var p in _panes) p.alpha = 1f - Mathf.Clamp01(t * 1.8f);
@@ -262,9 +266,9 @@ namespace PicoWorld
 
             // only the last position is read out: the other strips go grey and fold back into their tiles,
             // which close up into a line with one place free at its end
-            yield return Art.Tween(0.4f, k => _othersDim = k);
+            yield return Art.Tween(K * 0.4f, k => _othersDim = k);
             for (int i = 0; i < N; i++) { if (i < N - 1) _growTo[i] = 0f; StartCoroutine(BackToTile(i)); }
-            yield return new WaitForSeconds(0.75f);
+            yield return W(K, 0.75f);
 
             _caretSlot = N;
             _caret.localPosition = CaretPos();
@@ -278,28 +282,28 @@ namespace PicoWorld
             _growTo[N - 1] = 0f;
             dot.localPosition = from;
             dot.gameObject.SetActive(true);
-            yield return Art.Tween(0.3f, t => dot.localScale = Vector3.one * (0.016f * Art.EaseOut(t)));
+            yield return Art.Tween(K * 0.3f, t => dot.localScale = Vector3.one * (0.016f * Art.EaseOut(t)));
             var trail = Art.Stroke(_stage, 0.0022f * S, Art.Lit(Art.Azure), true);
             trail.positionCount = 2;
             trail.SetPosition(0, from);
-            yield return Art.Tween(0.5f, t =>
+            yield return Art.Tween(K * 0.5f, t =>
             {
                 dot.localPosition = Vector3.Lerp(from, to, WorldKit.EaseInOut(t));
                 trail.SetPosition(1, dot.localPosition);
             });
             L.Sfx("pop", 0.8f, 0.5f);
             yield return RaiseColumns(dot, trail);
-            yield return new WaitForSeconds(0.5f);
+            yield return W(K, 0.5f);
 
             // 霜 is taken: now it is the one amber thing, and the caret steps back
             _caretLit = false;
             L.Sfx("snap", 1.1f, 0.6f);
-            yield return Art.Tween(0.35f, k =>
+            yield return Art.Tween(K * 0.35f, k =>
             {
                 _caps[0].Focus(Art.Amber, k);
                 for (int i = 1; i < 5; i++) _caps[i].Dim(0.7f * k);
             });
-            yield return new WaitForSeconds(0.45f);
+            yield return W(K, 0.45f);
         }
 
         void Cross(int i)
@@ -341,9 +345,9 @@ namespace PicoWorld
             var from = tile.transform.localPosition;
             var to = Slot(i);
             float s0 = tile.transform.localScale.x;
-            yield return new WaitForSeconds(i * 0.025f);
+            yield return W(K, i * 0.025f);
             tile.body.enabled = true;
-            yield return Art.Tween(0.55f, t =>
+            yield return Art.Tween(K * 0.55f, t =>
             {
                 float e = WorldKit.EaseInOut(t);
                 tile.transform.localPosition = Vector3.Lerp(from, to, e);
@@ -380,7 +384,7 @@ namespace PicoWorld
                 _pText[i].alpha = 0;
             }
             const float capS = 0.78f;
-            yield return Art.Tween(0.7f, t =>
+            yield return Art.Tween(K * 0.7f, t =>
             {
                 SetX(_floor.transform, 0.62f * Art.EaseOut(Mathf.Clamp01(t * 2.5f)));
                 dot.localScale = Vector3.one * (0.016f * (1f - Mathf.Clamp01(t * 3f)));
@@ -418,29 +422,29 @@ namespace PicoWorld
             _tiles.Add(win);
             StartCoroutine(SinkColumns());
             L.Sfx("whoosh", 1.2f, 0.5f);
-            yield return Fly(win.transform, Slot(N), 0.7f, 0.05f);
+            yield return Fly(win.transform, Slot(N), K * 0.7f, 0.05f);
             Landed(win, true);
-            yield return new WaitForSeconds(0.5f);
+            yield return W(K, 0.5f);
 
             // the model, small: three sheets under the line. From here each round is the same three beats —
             // the whole line is read (an azure rule runs along it), the sheets light in turn, a token comes out
-            foreach (var p in _mini) StartCoroutine(Art.Tween(0.4f, k => p.alpha = k));
-            yield return new WaitForSeconds(0.3f);
-            float d = 0.55f;
+            foreach (var p in _mini) StartCoroutine(Art.Tween(K * 0.4f, k => p.alpha = k));
+            yield return W(K, 0.3f);
+            float d = K * 0.55f;
             for (int n = 1; n < More.Length; n++)
             {
                 StartCoroutine(Round(n, d));
-                yield return new WaitForSeconds(d);
-                d = Mathf.Max(0.15f, d * 0.75f);
+                yield return W(K, d);
+                d = Mathf.Max(K * 0.15f, d * 0.75f);
             }
-            yield return new WaitForSeconds(0.6f);
+            yield return W(K, 0.6f);
         }
 
         IEnumerator SinkColumns()
         {
             var h0 = new float[5];
             for (int i = 0; i < 5; i++) h0[i] = _pivots[i].localScale.y;
-            yield return Art.Tween(0.5f, t =>
+            yield return Art.Tween(K * 0.5f, t =>
             {
                 float e = Art.EaseIn(t);
                 for (int i = 0; i < 5; i++)
@@ -459,20 +463,20 @@ namespace PicoWorld
         IEnumerator Round(int n, float d)
         {
             int k = N + n;
-            float dur = Mathf.Max(d, 0.36f);
+            float dur = Mathf.Max(d, K * 0.36f);
             bool second = k >= PerLine;
             float y = second ? Line2Y : Line1Y;
             float x0 = Slot(second ? (int)PerLine : 0).x - PoemPitch * 0.5f, x1 = Slot(k).x - PoemPitch * 0.5f;
 
             // 1) the line so far goes back in
             var scan = Art.Prim(PrimitiveType.Cube, _stage, new Vector3(x0, y, -TD), new Vector3(0.003f, TH * PoemScale + 0.014f, 0.003f), _scanMat).transform;
-            yield return Art.Tween(dur * 0.42f, t => scan.localPosition = new Vector3(Mathf.Lerp(x0, x1, t), y, -TD));
+            yield return Art.Tween(K * dur * 0.42f, t => scan.localPosition = new Vector3(Mathf.Lerp(x0, x1, t), y, -TD));
             Destroy(scan.gameObject);
             // 2) through the layers
             for (int j = 0; j < _mini.Count; j++)
             {
                 _mini[j].flash = 1f;
-                yield return new WaitForSeconds(dur * 0.07f);
+                yield return W(K, dur * 0.07f);
             }
             // 3) the next token comes out and is set at the caret
             var tile = Art.Tile(_poem, More[n], new Vector3(0, MiniY, -0.03f), TW, TH, TD, TFont);
@@ -488,7 +492,7 @@ namespace PicoWorld
         {
             var from = tr.localPosition;
             float s0 = tr.localScale.x;
-            yield return Art.Tween(dur, t =>
+            yield return Art.Tween(K * dur, t =>
             {
                 float e = WorldKit.EaseInOut(t);
                 var p = Vector3.Lerp(from, to, e);
@@ -511,7 +515,7 @@ namespace PicoWorld
         /// <summary>A token the model wrote cools to slate leaning azure (chapter 8).</summary>
         static IEnumerator Cool(Tile tile, bool fromAmber)
         {
-            yield return Art.Tween(fromAmber ? 0.55f : 0.3f, k =>
+            yield return Art.Tween(K * (fromAmber ? 0.55f : 0.3f), k =>
             {
                 if (tile == null) return;
                 if (fromAmber)
@@ -537,7 +541,7 @@ namespace PicoWorld
             var caretSize = _caret.localScale;
             var bigCaret = new Vector3(0.005f, 0.118f, 0.005f);
             float left = TitleX(0) - TitlePitch * 0.5f - 0.004f;
-            yield return Art.Tween(0.8f, t =>
+            yield return Art.Tween(KT * 0.8f, t =>
             {
                 float e = WorldKit.EaseInOut(t);
                 foreach (var tile in _tiles) tile.Dim(0.82f * e);
@@ -547,24 +551,24 @@ namespace PicoWorld
                 _caret.localScale = Vector3.Lerp(caretSize, bigCaret, e);
                 _flowFade = Mathf.Lerp(1f, 0.45f, e);
             });
-            yield return new WaitForSeconds(0.25f);
+            yield return W(KT, 0.25f);
             for (int i = 0; i < 5; i++)
             {
                 var c = Art.Label(Title.Substring(i, 1), _stage, new Vector3(TitleX(i), TitleY, 0), TitleSize, Art.Paper);
                 _title[i] = c;
-                StartCoroutine(Art.Arrive(c.transform, 0.32f, 0.014f));
+                StartCoroutine(Art.Arrive(c.transform, KT * 0.32f, 0.014f));
                 L.Sfx("snap", 0.8f + 0.05f * i, 0.5f);
                 float xa = _caret.localPosition.x, xb = TitleX(i) + TitlePitch * 0.5f + 0.004f;
-                yield return Art.Tween(0.16f, t => _caret.localPosition = new Vector3(Mathf.Lerp(xa, xb, Art.EaseOut(t)), TitleY, 0));
-                yield return new WaitForSeconds(0.1f);
+                yield return Art.Tween(KT * 0.16f, t => _caret.localPosition = new Vector3(Mathf.Lerp(xa, xb, Art.EaseOut(t)), TitleY, 0));
+                yield return W(KT, 0.1f);
             }
-            yield return new WaitForSeconds(0.45f);
+            yield return W(KT, 0.45f);
 
             // the caret lies down and becomes the rule under the title; then the byline
             var cFrom = _caret.localPosition;
             var cTo = new Vector3(0, TitleY - 0.092f, 0);
             var ruleSize = new Vector3(0.16f, 0.0036f, 0.0036f);
-            yield return Art.Tween(0.6f, t =>
+            yield return Art.Tween(KT * 0.6f, t =>
             {
                 float e = WorldKit.EaseInOut(t);
                 _caret.localPosition = Vector3.Lerp(cFrom, cTo, e);
@@ -576,8 +580,8 @@ namespace PicoWorld
             L.Sfx("done", 1f, 0.6f);
             _by = Art.Label(Byline, _stage, new Vector3(0, TitleY - 0.137f, 0), 0.27f, Art.Mist);
             _by.characterSpacing = 14f;
-            yield return Art.Arrive(_by.transform, 0.6f, 0.008f);
-            yield return new WaitForSeconds(0.5f);
+            yield return Art.Arrive(_by.transform, KT * 0.6f, 0.008f);
+            yield return W(KT, 0.5f);
         }
 
         // ================= the gesture that starts the lesson =================
@@ -606,7 +610,7 @@ namespace PicoWorld
             var rest = new Vector3(0, -0.05f, L.reach + 0.04f);
             float s0 = _gate.localScale.x, s1 = s0 * rest.z / from.z;
             L.Sfx("whoosh", 1.2f, 0.4f);
-            yield return Art.Tween(1.2f, t =>
+            yield return Art.Tween(0.8f, t =>
             {
                 float e = WorldKit.EaseInOut(t);
                 _gate.localPosition = Vector3.Lerp(from, rest, e);
