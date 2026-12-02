@@ -251,8 +251,18 @@ export async function editorFor(dir: string): Promise<{ port: number; state: str
   try {
     const d = JSON.parse(s ?? '{}'); const items = d.data?.items ?? d.data ?? d.items ?? []
     const it = items.find((e: any) => resolve(e.project ?? e.projectPath ?? '') === resolve(dir))
-    return it ? { port: it.port, state: it.state, pid: it.pid } : undefined
-  } catch { return undefined }
+    if (it) return { port: it.port, state: it.state, pid: it.pid }
+  } catch {}
+  // status can time out or skip an editor while it is compiling or importing; the process is still there, so the
+  // editor is open (just busy) and must not be opened again
+  const pid = await editorPid(dir)
+  return pid ? { port: 0, state: 'busy', pid } : undefined
+}
+async function editorPid(dir: string): Promise<number | undefined> {
+  const ps = (await out('/bin/ps', ['-axo', 'pid=,command='], 5000)) ?? ''
+  const want = resolve(dir).toLowerCase()
+  const line = ps.split('\n').find(l => /Unity\.app\/Contents\/MacOS\/Unity /.test(l) && !/AssetImportWorker|-batchmode/.test(l) && l.toLowerCase().includes(`-projectpath ${want}`))
+  return line ? Number(line.trim().split(/\s+/)[0]) : undefined
 }
 
 /**
@@ -267,12 +277,10 @@ const BUSY = /Reloading|Hold on|Importing|Compiling|Building|Progress|Refresh|Do
 const blockedCache = new Map<string, { at: number; v?: Blocked }>()
 export async function editorBlocked(dir: string): Promise<Blocked | undefined> {
   const c = blockedCache.get(dir); if (c && Date.now() - c.at < 8000) return c.v
-  const ps = (await out('/bin/ps', ['-axo', 'pid=,command='], 5000)) ?? ''
-  const want = resolve(dir).toLowerCase()
-  const line = ps.split('\n').find(l => /Unity\.app\/Contents\/MacOS\/Unity /.test(l) && !/AssetImportWorker|-batchmode/.test(l) && l.toLowerCase().includes(`-projectpath ${want}`))
+  const found = await editorPid(dir)
   let v: Blocked | undefined
-  if (line) {
-    const pid = Number(line.trim().split(/\s+/)[0])
+  if (found) {
+    const pid = found
     const names = (await out('/usr/bin/osascript', ['-e', 'with timeout of 5 seconds', '-e', `tell application "System Events" to get name of every window of (first process whose unix id is ${pid})`, '-e', 'end timeout'], 7000)) ?? ''
     const windows = names.split(', ').map(x => x.trim()).filter(x => x && !/ - Unity /.test(x) && !PANELS.test(x))
     const wait = windows.find(x => WAIT.test(x)), busy = windows.find(x => BUSY.test(x))
@@ -293,7 +301,7 @@ export function frontEditor(pid: number) {
 const OPEN_LOCK = join(HOME, 'Library', 'Caches', 'pico-lab', 'unity-open.lock')
 const openCmd = (dir: string) => `( mkdir -p "${dirname(OPEN_LOCK)}"; w=0; while ! mkdir "${OPEN_LOCK}" 2>/dev/null; do p=$(cat "${OPEN_LOCK}/pid" 2>/dev/null); if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "${OPEN_LOCK}"; continue; fi; [ $w = 0 ] && echo "== 另一个 Unity 正在取包，等它取完再打开"; w=1; sleep 5; done; echo $$ > "${OPEN_LOCK}/pid"; trap 'rm -rf "${OPEN_LOCK}"' EXIT; unity open "${dir}" --build-target Android --until-ready --timeout 3600 --no-banner ) && echo "== ready"`
 export function openWorld(o: Options, dir: string): Job {
-  return startJob(o, `在 Unity 里打开 ${basename(dir)}`, `${openCmd(dir)} && unity status --no-banner`, dir, () => ({ sdk: sdkStatus(dir) }), 'open')
+  return startJob(o, `在 Unity 里打开 ${basename(dir)}`, `${openCmd(dir)} && (unity status --no-banner || true)`, dir, () => ({ sdk: sdkStatus(dir) }), 'open')
 }
 
 export function sdkStatus(dir: string) {
@@ -428,7 +436,7 @@ export async function worldView(o: Options, dir: string, depsOk = true) {
   const blocked = !editor || editor.state !== 'ready' ? await editorBlocked(dir) : undefined
   const w = readWorld(dir)
   const apk = join(dir, 'Builds', `${w.slug}.apk`)
-  return { world: w, check, script, editor, blocked: blocked && (blocked.windows.length || (editor && editor.state !== 'ready')) ? blocked : undefined, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), preview: previewShots(dir), written: w.from !== 'starter' || courseChangedAt(dir) > new Date(w.created).getTime() + 2000, auto: autoState(dir, { depsOk, editor: !!editor, heads }), ship: { ...readShip(dir), heads, protected: PROTECTED_PACKAGES.includes(w.packageId) }, apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
+  return { world: w, check, script, editor, blocked: blocked?.windows.length ? blocked : undefined, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), preview: previewShots(dir), written: w.from !== 'starter' || courseChangedAt(dir) > new Date(w.created).getTime() + 2000, auto: autoState(dir, { depsOk, editor: !!editor, heads }), ship: { ...readShip(dir), heads, protected: PROTECTED_PACKAGES.includes(w.packageId) }, apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
     running: [...jobs.values()].filter(j => j.cwd === dir && j.state === 'running').map(j => ({ id: j.id, title: j.title, kind: j.kind, started: j.started })),
     pitch: w.pitch ?? worldMdField(dir, '一句话'), locked: existsSync(join(dir, 'Library')) || !!editor }
 }
