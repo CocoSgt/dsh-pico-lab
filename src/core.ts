@@ -138,9 +138,39 @@ export async function installDep(o: Options, id: string): Promise<Job> {
 
 export interface WorldInfo { slug: string; title: string; dir: string; packageId: string; from: string; created: string; voice?: string; audience?: string; pitch?: string; session?: string; apkDir?: string }
 
+/**
+ * 编辑器管家：每个 Unity 编辑器要吃好几 GB 内存，作者看到满 Dock 的 Unity 会困惑。所以只留正在做的世界的编辑器：
+ * 一个世界的编辑器闲了 EDITOR_IDLE_MS（没任务、页面和 Agent 都没碰它）就先存盘再关掉；同时开着的超过 EDITOR_MAX 个，
+ * 关最久没碰的。只管世界目录里的世界，别的 Unity 工程（比如原工程）一概不碰。要用时流程会自己再打开，页面上也有按钮。
+ */
+export const EDITOR_IDLE_MS = 10 * 60_000, EDITOR_MAX = 2
+const seen = new Map<string, number>(), bootAt = Date.now()
+export const touchWorld = (dir: string) => { seen.set(resolve(dir), Date.now()) }
+const lastActive = (dir: string) => Math.max(seen.get(dir) ?? bootAt, ...[...jobs.values()].filter(j => j.cwd === dir).map(j => new Date(j.ended ?? Date.now()).getTime()))
+export async function closeEditor(dir: string) {
+  await out('unity', ['command', '--project-path', dir, '--timeout', '30', '--no-banner', 'script', 'eval', '--code', 'UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes(); UnityEditor.AssetDatabase.SaveAssets(); return "saved";'], 40_000)
+  return out('unity', ['close', dir, '--no-banner'], 60_000)
+}
+/** reserve：马上要再开几个（开新编辑器前先腾位置）。 */
+export async function reapEditors(o: Options, reserve = 0, now = Date.now()): Promise<string[]> {
+  const s = await out('unity', ['status', '--format', 'json', '--no-banner'], 20_000)
+  let items: any[] = []
+  try { const d = JSON.parse(s ?? '{}'); items = d.data?.items ?? d.data ?? d.items ?? [] } catch { return [] }
+  const root = resolve(o.worldsDir) + '/'
+  const mine = items.map(e => resolve(e.project ?? e.projectPath ?? '')).filter(d => d.startsWith(root) && existsSync(join(d, 'world.json')))
+  const busy = (d: string) => [...jobs.values()].some(j => j.cwd === d && j.state === 'running')
+  const idle = mine.filter(d => !busy(d)).sort((a, b) => lastActive(a) - lastActive(b))
+  const close = new Set(idle.filter(d => now - lastActive(d) > EDITOR_IDLE_MS))
+  const newest = [...mine].sort((a, b) => lastActive(b) - lastActive(a))[0]
+  for (const d of idle) if (mine.length + reserve - close.size > EDITOR_MAX && d !== newest) close.add(d)
+  for (const d of close) await closeEditor(d)
+  return [...close]
+}
+
 export function resolveWorld(o: Options, w: string): string {
   const dir = isAbsolute(w) ? w : w.startsWith('~/') ? join(HOME, w.slice(2)) : join(o.worldsDir, w)
   if (!existsSync(join(dir, 'world.json'))) throw new Error(`${dir} 不是一个世界（没有 world.json）。pico_world_list 看有哪些`)
+  touchWorld(dir)
   return dir
 }
 export const readWorld = (dir: string): WorldInfo => ({ ...JSON.parse(readFileSync(join(dir, 'world.json'), 'utf8')), dir })
@@ -445,18 +475,20 @@ export function autoState(dir: string, a: { depsOk: boolean; editor: boolean; he
 }
 
 /** 往下走一步（页面开着这个世界时自动调，也用于“重试”“再试玩一遍”）。同一个世界同时只跑一个任务。ship=false：不自动打包安装。 */
-export async function advance(o: Options, dir: string, a: { force?: 'play'; retry?: boolean; depsOk: boolean; ship?: boolean }) {
+export async function advance(o: Options, dir: string, a: { force?: 'play' | 'open'; retry?: boolean; depsOk: boolean; ship?: boolean }) {
   const busy = [...jobs.values()].find(j => j.cwd === dir && j.state === 'running')
   if (busy) return { job: busy.id, title: busy.title, step: busy.kind }
   const editor = !!(await editorFor(dir)), heads = (await devices()).devices.filter(d => d.state === 'device').map(d => d.serial)
   const before = autoState(dir, { depsOk: a.depsOk, editor, heads })
   if (a.retry) for (const j of ended(dir)) j.dismissed = true
   const st = a.retry ? autoState(dir, { depsOk: a.depsOk, editor, heads }) : before
+  if (a.force === 'open') { if (editor) return { step: null }; if (!a.depsOk) throw new Error('这台电脑还缺东西，先补齐环境'); await reapEditors(o, 1); const j = openWorld(o, dir); return { job: j.id, title: j.title, step: 'open' } }
   const again = a.force ?? (a.retry && before.failed?.kind === 'play' ? 'play' : undefined)
   let step = again ? (!a.depsOk && !editor ? 'env' : 'play') : st.step ?? (a.retry && before.failed?.kind === 'open' && !editor ? (a.depsOk ? 'open' : 'env') : null)
   if (step === 'deploy' && a.ship === false && !(a.retry && before.failed?.kind === 'deploy')) step = null
   if (step === 'env') throw new Error('这台电脑还缺东西，先补齐环境')
   if (!step) return { step: null }
+  if (!editor && (step === 'open' || step === 'play' || step === 'deploy')) await reapEditors(o, 1)
   const j = step === 'open' ? openWorld(o, dir) : step === 'play' ? autoplay(o, dir, 1500, !editor)
     : st.ship === 'install-only' ? await installApk(o, dir, heads[0]) : deploy(o, dir, st.ship !== 'install', undefined, !editor, heads[0])
   return { job: j.id, title: j.title, step }

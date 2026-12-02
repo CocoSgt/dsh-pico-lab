@@ -57,7 +57,7 @@ export function apply(ctx: Context, config: Config): void {
       const dir = core.resolveWorld(o, String(b.slug ?? ''))
       if (route === 'api/update') return send(res, 200, core.updateWorld(o, dir, b.set ?? {}))
       // the flow runs by itself: the page calls advance while a world is on screen; voice and headset are never automatic
-      if (route === 'api/advance') return send(res, 200, await core.advance(o, dir, { force: b.force === 'play' ? 'play' : undefined, retry: !!b.retry, ship: b.ship !== false, depsOk: (await depsNow()).ok }))
+      if (route === 'api/advance') return send(res, 200, await core.advance(o, dir, { force: b.force === 'play' || b.force === 'open' ? b.force : undefined, retry: !!b.retry, ship: b.ship !== false, depsOk: (await depsNow()).ok }))
       if (route === 'api/dismiss') return send(res, 200, core.dismissFailed(dir))
       if (route === 'api/deploy') { if (!(await depsNow()).ok) throw new Error('这台电脑还缺东西，先补齐环境'); const one = (await core.devices()).devices.filter(d => d.state === 'device'); return job(core.deploy(o, dir, !!b.buildOnly, b.serial, !(await core.editorFor(dir)), b.serial ?? (one.length === 1 ? one[0].serial : undefined))) }
       if (route === 'api/ask') return send(res, 200, { ...core.agentMessage(dir, b), mark: core.ASK_MARK })
@@ -69,6 +69,8 @@ export function apply(ctx: Context, config: Config): void {
     } catch (e) { send(res, 400, failure(e)) }
   }
   ctx.effect(() => (ctx as any).webServer.register({ kind: 'prefix', path: '/pico-lab', handler }), 'dsh-pico-lab: api')
+  // 编辑器管家：闲置的世界编辑器存盘后关掉，同时最多留 2 个（见 core.reapEditors）
+  ctx.effect(() => { let busy = false; const t = setInterval(() => { if (busy) return; busy = true; core.reapEditors(o).catch(() => {}).finally(() => { busy = false }) }, 60_000); return () => clearInterval(t) }, 'dsh-pico-lab: editor reaper')
 
   ctx.inject(['tools'], (c: any) => {
     for (const t of tools) c.effect(() => c.tools.register({
