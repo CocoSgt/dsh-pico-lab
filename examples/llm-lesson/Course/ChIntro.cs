@@ -22,7 +22,7 @@ namespace PicoWorld
 
         // pace: the opening is a glance at the whole machine, not a lesson — everything runs at about three times
         // the speed it was first built at (K), the title a little under twice (KT)
-        const float K = 0.33f, KT = 0.45f;
+        const float K = 0.45f, KT = 0.52f;
         static WaitForSeconds W(float k, float s) => new WaitForSeconds(k * s);
 
         // the line the whole lesson follows, with its real ids (same as chapter 1), and how the poem goes on
@@ -102,11 +102,17 @@ namespace PicoWorld
             // the first words say what today is about; under them, the whole machine in one run of under ten
             // seconds — the line becomes numbers, the numbers become the next token, the poem writes itself —
             // then the title
-            StartCoroutine(L.Say("i_topic", "今天，一起来看看大模型的原理。", 0.2f));
+            float voiceAt = Time.time;
+            var voice = Resources.Load<AudioClip>("Narration/i_topic");
+            StartCoroutine(L.Say("i_topic", "今天，我们一起来看看大模型的原理：一句话，怎样变成一串数字，再一个字一个字地写出来。", 0.2f));
+            // two beats only, at an easy pace: the line becomes numbers; then it writes itself, a token at a time
+            // (the layers and the probability columns are left to chapters 6 and 7)
             yield return CutAndEmbed();
-            yield return LayersAndOutput();
+            yield return Collapse();
             yield return AppendAndLoop();
             yield return TitleCard();
+            // the title reaches the hand just as the voice ends: never earlier, and no silent wait after
+            if (voice != null) while (Time.time < voiceAt + voice.length - GateFly) yield return null;
             yield return StartGate();
         }
 
@@ -413,15 +419,34 @@ namespace PicoWorld
 
         Transform[] _edges;
 
+        /// <summary>The strips fold back into their tiles; the line closes up with one place free at its end.</summary>
+        IEnumerator Collapse()
+        {
+            for (int i = 0; i < N; i++) { _growTo[i] = 0f; StartCoroutine(BackToTile(i)); }
+            yield return W(K, 0.75f);
+            _caretSlot = N;
+            _caret.localPosition = CaretPos();
+            _caret.gameObject.SetActive(true);
+            _caretAuto = true;
+        }
+
         // ================= act 3: append, and again =================
 
         IEnumerator AppendAndLoop()
         {
             // 霜 leaves its column and lands at the end of the line; the columns sink back into the floor
             var win = _caps[0];
+            if (win == null)
+            {
+                // no probability columns in the short opening: the next token simply comes out of the model below the line
+                win = Art.Tile(_poem, More[0], new Vector3(0, MiniY, -0.03f), TW, TH, TD, TFont);
+                win.transform.localScale = Vector3.zero;
+                win.Focus(Art.Amber, 1f);
+                _caps[0] = win;
+            }
             win.transform.SetParent(_poem, true);
             _tiles.Add(win);
-            StartCoroutine(SinkColumns());
+            if (_probRoot != null) StartCoroutine(SinkColumns());
             L.Sfx("whoosh", 1.2f, 0.5f);
             yield return Fly(win.transform, Slot(N), K * 0.7f, 0.05f);
             Landed(win, true);
@@ -593,6 +618,7 @@ namespace PicoWorld
         // Pinching a character works too. Only after a long wait does the voice offer an invitation.
 
         Transform _gate;
+        const float GateFly = 0.8f;
 
         IEnumerator StartGate()
         {
@@ -611,7 +637,7 @@ namespace PicoWorld
             var rest = new Vector3(0, -0.05f, L.reach + 0.04f);
             float s0 = _gate.localScale.x, s1 = s0 * rest.z / from.z;
             L.Sfx("whoosh", 1.2f, 0.4f);
-            yield return Art.Tween(0.8f, t =>
+            yield return Art.Tween(GateFly, t =>
             {
                 float e = WorldKit.EaseInOut(t);
                 _gate.localPosition = Vector3.Lerp(from, rest, e);
@@ -619,13 +645,13 @@ namespace PicoWorld
                 foreach (var tile in _tiles) if (tile != null) tile.Dim(0.82f + 0.15f * e);
                 _flowFade = Mathf.Lerp(0.45f, 0.2f, e);
             });
-            yield return new WaitForSeconds(0.4f);   // a hand that happened to be there already does not count
-
+            // (a hand already behind the line does not count: only one that comes through it from the front)
             StartCoroutine(GateLoop(home, rest));
             var fwd = Root.forward;
-            yield return L.WaitFor(() => _started, "i_hint", "准备好了，就伸手推开它，走进去。", 25f,
-                Cue.Push(() => _gate.position - fwd * 0.13f, () => _gate.position + fwd * 0.05f));
-            _started = true;
+            // the line parts the moment a hand goes through, not when the wait has finished tidying up
+            StartCoroutine(L.WaitFor(() => _started, "i_hint", "准备好了，就伸手推开它，走进去。", 25f,
+                Cue.Push(() => _gate.position - fwd * 0.13f, () => _gate.position + fwd * 0.05f)));
+            while (!_started) yield return null;
             yield return Part(home);
         }
 
@@ -665,7 +691,7 @@ namespace PicoWorld
                     }
                 }
                 float dt = Time.deltaTime;
-                float want = best < 9f ? Mathf.Clamp01(1f - (best - 0.02f) / 0.2f) : 0f;   // 0 beyond 22 cm, 1 from 2 cm
+                float want = best < 9f ? Mathf.Clamp01(1f - (best - 0.05f) / 0.2f) : 0f;   // 0 beyond 25 cm, fully open from 5 cm
                 near = Mathf.Lerp(near, want, 1f - Mathf.Exp(-dt * 7f));
                 hx = Mathf.Lerp(hx, bestX, 1f - Mathf.Exp(-dt * 8f));
 
@@ -676,8 +702,10 @@ namespace PicoWorld
                 {
                     // the characters near the hand give way: back, and aside from it
                     float dx = home[i].x - hx;
-                    float give = near * Mathf.Exp(-(dx * dx) / (0.12f * 0.12f));
-                    _title[i].transform.localPosition = home[i] + new Vector3(Mathf.Sign(dx) * 0.035f * give, 0.006f * Mathf.Sin(Time.time * 1.6f + i * 0.7f) * (1 - near), 0.07f * give);
+                    float give = near * Mathf.Exp(-(dx * dx) / (0.16f * 0.16f));
+                    // the glyph in the hand's path slides aside (about a hand's half-width) and back, so the hand
+                    // meets a gap, never a character
+                    _title[i].transform.localPosition = home[i] + new Vector3(Mathf.Sign(dx == 0 ? 1 : dx) * 0.11f * give, 0.006f * Mathf.Sin(Time.time * 1.6f + i * 0.7f) * (1 - near), 0.09f * give);
                 }
                 _by.alpha = 1f - 0.7f * near;
                 yield return null;
