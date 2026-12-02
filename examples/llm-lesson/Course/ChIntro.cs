@@ -99,12 +99,13 @@ namespace PicoWorld
             StartCoroutine(Tick());
             yield return new WaitForSeconds(0.3f);
 
-            // the whole machine in one wordless run of under ten seconds — the line becomes numbers, the numbers
-            // become the next token, and the poem writes itself — then the title, and one line that names the day
+            // the first words say what today is about; under them, the whole machine in one run of under ten
+            // seconds — the line becomes numbers, the numbers become the next token, the poem writes itself —
+            // then the title
+            StartCoroutine(L.Say("i_topic", "今天，一起来看看大模型的原理。", 0.2f));
             yield return CutAndEmbed();
             yield return LayersAndOutput();
             yield return AppendAndLoop();
-            StartCoroutine(L.Say("i_topic", "今天，一起来看看大模型的原理。", 0.2f));
             yield return TitleCard();
             yield return StartGate();
         }
