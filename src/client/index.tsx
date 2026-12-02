@@ -294,7 +294,7 @@ function Flow({ w, s, job, act, envOpen, err }: { w: any; s: any; job?: any; act
           : <Sure cls={cls('ship')} disabled={!open || busy || !heads.length} tip={needOpen ?? (!heads.length ? '还没连上头显' : undefined)} ask="打包后装进头显并启动？" run={() => act('deploy')}><I d={D.send} />装进头显</Sure>}
           <button className="text" disabled={!open || busy} data-tip={needOpen ?? '只打出 APK，不安装'} onClick={() => act('deploy', { buildOnly: true })}><I d={D.box} s={14} />只打包</button></div></> },
   ]
-  return <aside className="flow" ref={root}>
+  return <div className="flow" ref={root as any}>
     <ol>{steps.map((st, i) => {
       const on = cur === st.id, run = running === st.id
       return <li key={st.id} className={`${on ? 'on' : ''} ${st.done ? 'done' : ''} ${next === st.id ? 'next' : ''}`}>
@@ -309,7 +309,7 @@ function Flow({ w, s, job, act, envOpen, err }: { w: any; s: any; job?: any; act
       {prompts.note && <p className="mut small">{prompts.note}</p>}
       {prompts.prompts.map((p: any) => <div key={String(p.chapter)} className="quote"><div className="row"><b>{chapterName(p.chapter)}</b><span className="grow" /><Copy text={p.prompt} /></div><pre>{p.prompt}</pre></div>)}
     </Sheet>, root.current?.closest('.plb') ?? document.body)}
-  </aside>
+  </div>
 }
 
 // ---------------------------------------------------------------- world: details, edited after the fact
@@ -322,11 +322,10 @@ function Field({ label, value, save, area, lock, mono, hint }: { label: string; 
   return <label className="field" data-tip={lock}><span>{label}{state === 'saved' && <em><I d={D.check} s={11} />已保存</em>}{state === 'saving' && <em><i className="spin" /></em>}</span>
     {area ? <textarea rows={3} {...p} /> : <input {...p} />}{err ? <small className="bad">{err}</small> : hint && <small>{hint}</small>}</label>
 }
-function Props({ w, close, changed }: { w: any; close(): void; changed(slug: string): void }) {
+function Props({ w, changed }: { w: any; changed(slug: string): void }) {
   const info = w.world, save = (k: string) => async (v: string) => { const r = await post('update', { slug: info.slug, set: { [k]: v } }); changed(r.slug) }
   const lock = w.locked ? '已经在 Unity 里打开过，改它会让工程对不上' : undefined
-  return <aside className="props">
-    <div className="row"><h2>属性</h2><span className="grow" /><button className="icon" aria-label="收起属性" data-tip="收起" onClick={close}><I d={D.right} /></button></div>
+  return <div className="props">
     <Field label="课名" value={info.title} save={save('title')} hint={w.editor ? '改了之后 Unity 会重新编译一次' : undefined} />
     <Field label="给谁上" value={info.audience ?? ''} save={save('audience')} />
     <Field label="一句话" value={w.pitch ?? ''} save={save('pitch')} area hint="这堂课让人真正弄懂的那一件事" />
@@ -338,10 +337,13 @@ function Props({ w, close, changed }: { w: any; close(): void; changed(slug: str
       <dt>位置</dt><dd className="path">{info.dir}</dd>
     </dl>
     <button className="line small" onClick={() => void post('reveal', { slug: info.slug })}><I d={D.folder} s={14} />在访达中显示</button>
-  </aside>
+  </div>
 }
 
-function World({ slug, s, envOpen, props, setProps, renamed }: { slug: string; s: any; envOpen(): void; props: boolean; setProps(v: boolean): void; renamed(slug: string): void }) {
+type Tab = 'flow' | 'course' | 'props'
+function World({ slug, s, envOpen, side, setSide, renamed }: { slug: string; s: any; envOpen(): void; side: boolean; setSide(v: boolean): void; renamed(slug: string): void }) {
+  const [tab, setTabRaw] = useState<Tab>(() => (store.get('tab') as Tab) || 'flow')
+  const setTab = (t: Tab) => { setTabRaw(t); store.set('tab', t); setSide(true) }
   const [w, setW] = useState<any>(), [err, setErr] = useState(''), [aerr, setAerr] = useState(''), [ids, setIds] = useState<string[]>([]), [at, setAt] = useState(0), [seen, setSeen] = useState('')
   const load = useCallback(async () => { try { setW(await get(`world?slug=${encodeURIComponent(slug)}`)); setErr('') } catch (e: any) { setErr(e.message) } }, [slug])
   useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load() }, 5000); return () => clearInterval(t) }, [load])
@@ -353,20 +355,27 @@ function World({ slug, s, envOpen, props, setProps, renamed }: { slug: string; s
   const shots = useMemo(() => w ? readShots(w.autoplay.screenshots, w.script) : [], [w?.autoplay.screenshots.join(), w?.script])
   useEffect(() => { if (!shots.length) return; const i = shots.findIndex(x => /ghost/.test(x.name)); setAt(a => seen === slug ? Math.min(a, shots.length - 1) : Math.max(0, i)); setSeen(slug) }, [shots.length, slug])
   const act = (route: string, body: any = {}) => { setAerr(''); void post(route, { slug, ...body }).then(r => { if (r.job) setIds([r.job]); void load() }, e => setAerr(e.message)) }
+  useEffect(() => { if (aerr) setTab('flow') }, [aerr])
   if (!w) return <div className="loading">{err ? <p className="err">{err}</p> : <i className="spin" />}</div>
-  return <div className={`world ${props ? 'with-props' : ''}`}>
+  const lines = (w.script?.chapters ?? []).flatMap((c: any) => c.lines).length
+  const tabs: { id: Tab; name: string; n?: string }[] = [{ id: 'flow', name: '流程' }, { id: 'course', name: '课程', n: lines ? `${lines} 句` : undefined }, { id: 'props', name: '属性' }]
+  return <div className={`world ${side ? 'with-side' : ''}`}>
     <div className="wmain">
       <header className="whead"><h1>{w.world.title}</h1><p>{[w.world.audience && `给${w.world.audience}`, w.pitch].filter(Boolean).join('　·　') || '十分钟互动课'}</p></header>
       {err && <p className="err">{err}</p>}
-      <div className="bench">
-        <div className="left">
-          <Stage w={w} shots={shots} at={at} setAt={setAt} job={job} last={last} dismiss={() => setIds([])} />
-          <Chapters w={w} shots={shots} at={at} setAt={setAt} />
-        </div>
-        <Flow w={w} s={s} job={job} act={act} envOpen={envOpen} err={aerr} />
-      </div>
+      <Stage w={w} shots={shots} at={at} setAt={setAt} job={job} last={last} dismiss={() => setIds([])} />
     </div>
-    {props && <Props w={w} close={() => setProps(false)} changed={n => { if (n !== slug) renamed(n); else void load() }} />}
+    {side && <aside className="side" aria-label="侧栏">
+      <nav className="side-tabs" role="tablist">
+        {tabs.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.name}{t.n && <small>{t.n}</small>}</button>)}
+        <span className="grow" /><button className="icon" aria-label="收起侧栏" data-tip="收起" onClick={() => setSide(false)}><I d={D.right} /></button>
+      </nav>
+      <div className="side-body">
+        {tab === 'flow' && <Flow w={w} s={s} job={job} act={act} envOpen={envOpen} err={aerr} />}
+        {tab === 'course' && <Chapters w={w} shots={shots} at={at} setAt={setAt} />}
+        {tab === 'props' && <Props w={w} changed={n => { if (n !== slug) renamed(n); else void load() }} />}
+      </div>
+    </aside>}
   </div>
 }
 
@@ -386,11 +395,11 @@ function Switcher({ worlds, cur, pick, home }: { worlds: any[]; cur: any; pick(s
 }
 
 function App() {
-  const [s, setS] = useState<any>(), [view, setView] = useState<string>(() => store.get('view')), [err, setErr] = useState(''), [env, setEnv] = useState(false), [props, setProps] = useState(() => store.get('props') === '1')
+  const [s, setS] = useState<any>(), [view, setView] = useState<string>(() => store.get('view')), [err, setErr] = useState(''), [env, setEnv] = useState(false), [side, setSide] = useState(() => store.get('side') !== '0')
   const load = useCallback(async (fresh = false) => { try { setS(await get(`state${fresh ? '?fresh=1' : ''}`)); setErr('') } catch (e: any) { setErr(e.message) } }, [])
   useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load() }, 5000); return () => clearInterval(t) }, [load])
   useEffect(() => { store.set('view', view) }, [view])
-  useEffect(() => { store.set('props', props ? '1' : '') }, [props])
+  useEffect(() => { store.set('side', side ? '1' : '0') }, [side])
   const inst = useInstaller(s, load)
   if (!s) return <div className="plb"><div className="loading">{err ? <p className="err">{err}</p> : <i className="spin" />}</div></div>
   const worlds = s.worlds as any[], cur = worlds.find(w => w.slug === view), e = envOf(s)
@@ -401,12 +410,12 @@ function App() {
       {cur && <><span className="sep">/</span><Switcher worlds={worlds} cur={cur} pick={go} home={() => setView('')} /></>}
       <span className="grow" />
       {(cur || !e.need.length) && <button className={`envpill ${e.need.length ? 'need' : ''}`} onClick={() => setEnv(true)} data-tip={e.need.length ? '查看缺什么' : '这台电脑需要的东西都已装好'}>{inst.busy ? <i className="spin" /> : e.need.length ? <i className="dotw" /> : <I d={D.check} s={13} />}{inst.busy ? '正在安装' : e.need.length ? `环境还差 ${e.need.length} 样` : '环境就绪'}</button>}
-      {cur && <button className={`text ${props ? 'on' : ''}`} aria-pressed={props} data-tip="课名、对象、英文名等" onClick={() => setProps(!props)}><I d={D.sliders} s={15} />属性</button>}
+      {cur && <button className={`text ${side ? 'on' : ''}`} aria-pressed={side} data-tip={side ? '收起侧栏' : '流程、课程、属性'} onClick={() => setSide(!side)}><I d={D.sliders} s={15} />侧栏</button>}
       {cur && <button className="text" onClick={() => setView('')}><I d={D.plus} s={14} />新建</button>}
     </header>
     <main className="page" key={cur?.slug ?? 'home'}>
       {err && <p className="err">{err}</p>}
-      {cur ? <World key={cur.slug} slug={cur.slug} s={s} envOpen={() => setEnv(true)} props={props} setProps={setProps} renamed={go} />
+      {cur ? <World key={cur.slug} slug={cur.slug} s={s} envOpen={() => setEnv(true)} side={side} setSide={setSide} renamed={go} />
         : <div className={`home ${worlds.length ? '' : 'solo'}`}>
           <Start created={go} solo={!worlds.length} />
           <EnvLine s={s} inst={inst} open={() => setEnv(true)} />
