@@ -27,21 +27,27 @@ namespace PicoWorld.EditorTools
             SubtitleMaterial();
 
             var scene = EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
-            // Night-ink sky (ART.md): a dithered gradient, slightly lighter at the horizon so the space has an
-            // up and a down. Ambient is a three-colour gradient and the one light shines straight down, so
-            // shading looks the same whichever way the viewer happens to face when a chapter is laid out.
+            // The sky of the course's theme (Course.Theme, Core/Theme.cs, ART.md §6): a dithered gradient with
+            // an up and a down, plus the theme's one motif. Ambient is a three-colour gradient and the one light
+            // shines straight down, so shading looks the same whichever way the viewer happens to face when a
+            // chapter is laid out. Fog (where a theme has it) starts beyond the mid layer: it only softens the far one.
+            var look = Look.Of(Course.Theme);
             var sky = AssetDatabase.LoadAssetAtPath<Material>("Assets/PicoWorld/WorldSky.mat");
             RenderSettings.skybox = sky;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.46f, 0.52f, 0.66f);
-            RenderSettings.ambientEquatorColor = new Color(0.30f, 0.33f, 0.42f);
-            RenderSettings.ambientGroundColor = new Color(0.12f, 0.12f, 0.17f);
-            RenderSettings.fog = false;
+            RenderSettings.ambientSkyColor = look.ambientSky;
+            RenderSettings.ambientEquatorColor = look.ambientEquator;
+            RenderSettings.ambientGroundColor = look.ambientGround;
+            RenderSettings.fog = look.fog;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = look.horizon;
+            RenderSettings.fogStartDistance = look.fogStart;
+            RenderSettings.fogEndDistance = look.fogEnd;
             var cam = Camera.main;
             if (cam != null)
             {
                 cam.clearFlags = sky != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0.020f, 0.027f, 0.050f, 1f);
+                cam.backgroundColor = look.clear;
                 var data = cam.GetComponent<UniversalAdditionalCameraData>();
                 if (data != null) data.renderPostProcessing = true;
             }
@@ -51,7 +57,7 @@ namespace PicoWorld.EditorTools
             {
                 var l = light.GetComponent<Light>();
                 l.intensity = 0.5f;
-                l.color = new Color(1f, 0.97f, 0.92f);
+                l.color = look.light;
                 l.shadows = LightShadows.None;
                 light.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
             }
@@ -63,7 +69,7 @@ namespace PicoWorld.EditorTools
                 lesson.order = Course.Order;   // the course decides its chapters (Scripts/Course/Course.cs)
             });
             AddPicoHands();
-            Replace("Star Field", BuildStars);
+            Replace("Star Field", go => BuildStars(go, look));
             Replace("Backdrop", go => go.AddComponent<Backdrop>());
             Replace("Glow Volume", BuildVolume);
 
@@ -167,17 +173,28 @@ namespace PicoWorld.EditorTools
             var skyShader = Shader.Find("PicoWorld/Sky");
             if (skyShader != null)
             {
+                var look = Look.Of(Course.Theme);   // every number is in Core/Theme.cs
                 var sky = LoadOrCreate("Assets/PicoWorld/WorldSky.mat", skyShader);
-                sky.SetColor("_Zenith", new Color(0.008f, 0.012f, 0.028f));
-                sky.SetColor("_Horizon", new Color(0.028f, 0.040f, 0.072f));
-                sky.SetColor("_Nadir", new Color(0.012f, 0.014f, 0.024f));
-                sky.SetFloat("_Exponent", 0.55f);
+                sky.SetColor("_Zenith", look.zenith);
+                sky.SetColor("_Horizon", look.horizon);
+                sky.SetColor("_Nadir", look.nadir);
+                sky.SetFloat("_Exponent", look.exponent);
                 sky.SetTexture("_Haze", BuildHaze());
-                sky.SetColor("_Cool", new Color(0.17f, 0.25f, 0.43f));
-                sky.SetColor("_Warm", new Color(0.36f, 0.22f, 0.11f));
-                sky.SetFloat("_HazeAmount", 1f);
-                sky.SetFloat("_StarAmount", 1f);
-                sky.SetFloat("_Turn", 0.0035f);
+                sky.SetColor("_Cool", look.cool);
+                sky.SetColor("_Warm", look.warm);
+                sky.SetFloat("_HazeAmount", look.haze);
+                sky.SetFloat("_StarAmount", look.stars);
+                sky.SetFloat("_Turn", look.turn);
+                sky.SetFloat("_Motif", (float)look.motif);
+                foreach (SkyMotif m in System.Enum.GetValues(typeof(SkyMotif)))
+                {
+                    var kw = "_MOTIF_" + m.ToString().ToUpperInvariant();
+                    if (m == look.motif) sky.EnableKeyword(kw); else sky.DisableKeyword(kw);
+                }
+                sky.SetColor("_MotifA", look.motifA);
+                sky.SetColor("_MotifB", look.motifB);
+                sky.SetFloat("_MotifAmount", look.motifAmount);
+                sky.SetVector("_SunDir", look.sun.normalized);
                 EditorUtility.SetDirty(sky);
             }
             else Debug.LogWarning("[PicoWorld] shader PicoWorld/Sky not found");
@@ -366,13 +383,15 @@ namespace PicoWorld.EditorTools
         }
 
         /// <summary>
-        /// The middle layer of the background: sparse dust between the viewer and the far sentences (3–11 m),
-        /// which is what gives the space real stereo depth. Each mote drifts a few centimetres a second and
-        /// fades in and out over half a minute, so the field is never frozen and never busy. About 260 alive
-        /// at a time, none bright enough to reach the bloom threshold.
+        /// The middle layer of the background: sparse motes between the viewer and the far layer (3–11 m), which
+        /// is what gives the space real stereo depth. What they are follows the theme (Look.motes): dust under the
+        /// night sky, seeds and fireflies at dusk, chalk dust settling, specks rising in the sea; the blueprint has
+        /// none. Each mote drifts a few centimetres a second and fades in and out over its life, so the field is
+        /// never frozen and never busy. At most ~300 alive, none bright enough to reach the bloom threshold.
         /// </summary>
-        static void BuildStars(GameObject go)
+        static void BuildStars(GameObject go, Look look)
         {
+            if (look.motes == Motes.None) return;
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
@@ -380,30 +399,57 @@ namespace PicoWorld.EditorTools
             main.prewarm = true;
             main.playOnAwake = true;
             main.duration = 30f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(22f, 40f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(look.moteLife.x, look.moteLife.y);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.006f, 0.03f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.010f, 0.034f);
-            main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.55f, 0.66f, 0.90f, 0.60f), new Color(0.84f, 0.76f, 0.62f, 0.34f));
-            main.maxParticles = 300;
+            main.startSize = new ParticleSystem.MinMaxCurve(look.moteSize.x, look.moteSize.y);
+            main.startColor = new ParticleSystem.MinMaxGradient(look.moteA, look.moteB);
+            main.maxParticles = look.moteMax;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             var em = ps.emission;
-            em.rateOverTime = 8.5f;
+            em.rateOverTime = look.moteRate;
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Sphere;
             shape.radius = 11f;
             shape.radiusThickness = 0.72f;
             shape.randomDirectionAmount = 1f;
+            if (look.motes == Motes.Fireflies) shape.scale = new Vector3(1f, 0.45f, 1f);   // low, over the grass
+            if (look.moteRise != 0f)
+            {
+                var vel = ps.velocityOverLifetime;
+                vel.enabled = true;
+                vel.space = ParticleSystemSimulationSpace.World;
+                // all three axes in the same mode (two constants), or Unity rejects the curves
+                vel.x = new ParticleSystem.MinMaxCurve(-0.004f, 0.004f);
+                vel.y = new ParticleSystem.MinMaxCurve(look.moteRise * 0.6f, look.moteRise * 1.4f);
+                vel.z = new ParticleSystem.MinMaxCurve(-0.004f, 0.004f);
+            }
+            if (look.moteWander > 0f)
+            {
+                var noise = ps.noise;
+                noise.enabled = true;
+                noise.strength = look.moteWander;
+                noise.frequency = 0.25f;
+                noise.scrollSpeed = 0.04f;
+                noise.octaveCount = 1;
+                noise.quality = ParticleSystemNoiseQuality.Low;
+            }
             var col = ps.colorOverLifetime;
             col.enabled = true;
             var g = new Gradient();
             g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
-                new[]
-                {
-                    new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.18f), new GradientAlphaKey(0.45f, 0.5f),
-                    new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f),
-                });
+                look.motes == Motes.Fireflies
+                    ? new[]   // fireflies glow up and down a few times in their life, slowly
+                    {
+                        new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.15f), new GradientAlphaKey(0.15f, 0.32f),
+                        new GradientAlphaKey(0.9f, 0.5f), new GradientAlphaKey(0.1f, 0.68f), new GradientAlphaKey(1f, 0.84f), new GradientAlphaKey(0f, 1f),
+                    }
+                    : new[]
+                    {
+                        new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.18f), new GradientAlphaKey(0.45f, 0.5f),
+                        new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f),
+                    });
             col.color = g;
-            go.transform.position = new Vector3(0, 1.5f, 0);
+            go.transform.position = new Vector3(0, look.motes == Motes.Fireflies ? 1.0f : 1.5f, 0);
             var r = go.GetComponent<ParticleSystemRenderer>();
             r.sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(ResDir + "/WorldSpark.mat");
             r.shadowCastingMode = ShadowCastingMode.Off;
