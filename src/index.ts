@@ -10,7 +10,7 @@ import { defaults } from './core.ts'
 import { createTools, failure, GUIDE } from './tools.ts'
 declare const __PLB_VERSION__: string
 
-const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg' }
+const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg' }
 function send(res: ServerResponse, status: number, v: unknown) { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)) }
 async function body(req: IncomingMessage) { const c: Buffer[] = []; let n = 0; for await (const b of req) { n += (b as Buffer).length; if (n > 1 << 20) throw new Error('太大'); c.push(b as Buffer) } return JSON.parse(Buffer.concat(c).toString('utf8') || '{}') }
 
@@ -38,12 +38,12 @@ export function apply(ctx: Context, config: Config): void {
     try {
       if (req.method === 'GET') {
         if (route === 'api/state') return send(res, 200, { version: __PLB_VERSION__, deps: await depsNow(q.get('fresh') === '1'), ...core.worldCards(o), headsets: (await core.devices()).devices, jobs: await core.waitJobs(undefined, 0, 12) })
-        if (route === 'api/world') return send(res, 200, await core.worldView(o, core.resolveWorld(o, q.get('slug') ?? '')))
+        if (route === 'api/world') return send(res, 200, await core.worldView(o, core.resolveWorld(o, q.get('slug') ?? ''), (await depsNow()).ok))
         if (route === 'api/jobs') return send(res, 200, { jobs: await core.waitJobs(q.get('ids')?.split(',').filter(Boolean), 0, Number(q.get('lines') ?? 60)) })
         if (route === 'file') {
           // only screenshots and narration inside a world
           const dir = core.resolveWorld(o, q.get('slug') ?? '')
-          const p = q.get('line') ? core.narrationFile(dir, q.get('line')!) : resolve(dir, 'Builds/autoplay', q.get('shot') ?? '')
+          const p = q.get('line') ? core.narrationFile(dir, q.get('line')!) : q.get('preview') ? resolve(dir, 'Builds/preview', q.get('preview')!) : resolve(dir, 'Builds/autoplay', q.get('shot') ?? '')
           if (!p || !p.startsWith(resolve(dir) + sep) || !TYPES[extname(p)]) return send(res, 404, { error: '没有这个文件' })
           const size = statSync(p).size
           res.writeHead(200, { 'content-type': TYPES[extname(p)], 'content-length': size, 'cache-control': 'no-cache' }); createReadStream(p).pipe(res); return
@@ -56,9 +56,12 @@ export function apply(ctx: Context, config: Config): void {
       if (route === 'api/create') return send(res, 200, b.slug ? core.createWorld(o, b) : core.createFromIdea(o, b))
       const dir = core.resolveWorld(o, String(b.slug ?? ''))
       if (route === 'api/update') return send(res, 200, core.updateWorld(o, dir, b.set ?? {}))
-      if (route === 'api/open') { const e = await core.editorFor(dir); return e ? send(res, 200, { open: true }) : job(core.openWorld(o, dir)) }
-      if (route === 'api/autoplay') { if (!(await core.editorFor(dir))) throw new Error('先在 Unity 里打开这个世界'); return job(core.autoplay(o, dir, 1500)) }
-      if (route === 'api/deploy') { if (!(await core.editorFor(dir))) throw new Error('先在 Unity 里打开这个世界'); return job(core.deploy(o, dir, !!b.buildOnly, b.serial)) }
+      // the flow runs by itself: the page calls advance while a world is on screen; voice and headset are never automatic
+      if (route === 'api/advance') return send(res, 200, await core.advance(o, dir, { force: b.force === 'play' ? 'play' : undefined, retry: !!b.retry, ship: b.ship !== false, depsOk: (await depsNow()).ok }))
+      if (route === 'api/dismiss') return send(res, 200, core.dismissFailed(dir))
+      if (route === 'api/deploy') { if (!(await depsNow()).ok) throw new Error('这台电脑还缺东西，先补齐环境'); const one = (await core.devices()).devices.filter(d => d.state === 'device'); return job(core.deploy(o, dir, !!b.buildOnly, b.serial, !(await core.editorFor(dir)), b.serial ?? (one.length === 1 ? one[0].serial : undefined))) }
+      if (route === 'api/ask') return send(res, 200, { ...core.agentMessage(dir, b), mark: core.ASK_MARK })
+      if (route === 'api/session') return send(res, 200, core.setSession(dir, String(b.session ?? '')))
       if (route === 'api/prompts') return send(res, 200, await core.voicePrompts(o, dir))
       if (route === 'api/reveal') { execFile('/usr/bin/open', ['-R', join(dir, String(b.path ?? 'world.json'))]); return send(res, 200, {}) }
       send(res, 404, { error: '没有这个地址' })

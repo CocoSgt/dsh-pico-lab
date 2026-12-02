@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as core from '../src/core.ts'
@@ -87,4 +87,37 @@ test('one sentence becomes a world; details can be edited afterwards', () => {
   execFileSync('mkdir', [join(u.dir, 'Library')])   // opened in Unity once: the name is fixed from now on
   assert.throws(() => core.updateWorld(o, u.dir, { slug: 'other' }), /不能再改/)
   assert.equal(core.updateWorld(o, u.dir, { title: '磁怎样生电' }).title, '磁怎样生电')
+})
+
+test('the flow runs by itself: open, play, play again after edits, then build and install; never a protected package', () => {
+  const w = core.createFromIdea(o, { idea: '给小学生讲月相为什么会变' }), dir = w.dir
+  assert.equal(core.autoState(dir, { depsOk: true, editor: false }).step, 'open')
+  assert.equal(core.autoState(dir, { depsOk: false, editor: false }).step, 'env')
+  assert.equal(core.autoState(dir, { depsOk: true, editor: true }).step, 'play')
+  // played: an untouched starter is not worth a headset
+  mkdirSync(join(dir, 'Builds/autoplay'), { recursive: true })
+  const report = join(dir, 'Builds/autoplay/report.json')
+  writeFileSync(report, JSON.stringify({ finished: true, seconds: 50, chapters: [], lines: [], skippedWaits: [] }))
+  assert.equal(core.autoState(dir, { depsOk: true, editor: true, heads: ['H1'] }).step, null)
+  // the course changed after the play: wait until the edits stop, then play again
+  const later = Date.now() / 1000 + 100
+  utimesSync(join(dir, 'SCRIPT.md'), later, later)
+  const soon = core.autoState(dir, { depsOk: true, editor: true, now: later * 1000 + 5000 })
+  assert.equal(soon.step, null); assert.ok(soon.stale && soon.settling > 0)
+  assert.equal(core.autoState(dir, { depsOk: true, editor: true, now: later * 1000 + 60_000 }).step, 'play')
+  // played again and written: build, and install when exactly one headset is connected
+  utimesSync(report, later + 10, later + 10)
+  const now = later * 1000 + 120_000
+  assert.deepEqual([core.autoState(dir, { depsOk: true, editor: true, heads: ['H1'], now }).step, core.autoState(dir, { depsOk: true, editor: true, heads: ['H1'], now }).ship], ['deploy', 'install'])
+  assert.equal(core.autoState(dir, { depsOk: true, editor: true, heads: [], now }).ship, 'build')
+  assert.equal(core.autoState(dir, { depsOk: true, editor: true, heads: ['H1', 'H2'], now }).ship, 'build')
+  // built and installed for this version: nothing left to do; another headset gets the same package without a rebuild
+  writeFileSync(join(dir, 'Builds', `${w.slug}.apk`), 'apk'); utimesSync(join(dir, 'Builds', `${w.slug}.apk`), later + 20, later + 20)
+  writeFileSync(join(dir, 'Builds/pico-lab-ship.json'), JSON.stringify({ serial: 'H1', installedAt: new Date((later + 30) * 1000).toISOString() }))
+  assert.equal(core.autoState(dir, { depsOk: true, editor: true, heads: ['H1'], now }).step, null)
+  assert.equal(core.autoState(dir, { depsOk: true, editor: true, heads: ['H2'], now }).ship, 'install-only')
+  // the words sent to the Agent carry the world on the first message only
+  const first = core.agentMessage(dir, { text: '第 2 章太长了', line: 'c1_a', first: true })
+  assert.ok(first.message.startsWith('第 2 章太长了') && first.message.includes(core.ASK_MARK) && first.message.includes('AUTHORING.md') && first.message.includes('c1_a'))
+  assert.equal(core.agentMessage(dir, { text: '再短一点' }).message, '再短一点')
 })

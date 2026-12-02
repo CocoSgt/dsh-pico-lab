@@ -1,6 +1,6 @@
 /** PICO 世界工坊的本体：依赖检查与安装、从模板生成世界、在 Unity 编辑器里试玩、配音切分、部署。DSH 工具和命令行共用。 */
 import { spawn, execFile, execFileSync } from 'node:child_process'
-import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,15 +33,16 @@ const first = (s?: string) => s?.split('\n')[0]?.trim()
 
 // ---------------------------------------------------------------- jobs (long-running commands)
 
-export interface Job { id: string; title: string; cmd: string; cwd: string; log: string; state: 'running' | 'done' | 'failed'; code?: number; started: string; ended?: string; after?: () => any; result?: any }
+export interface Job { id: string; title: string; cmd: string; cwd: string; log: string; state: 'running' | 'done' | 'failed'; code?: number; started: string; ended?: string; after?: () => any; result?: any; kind?: JobKind; dismissed?: boolean }
+export type JobKind = 'install' | 'open' | 'play' | 'deploy'
 const jobs = new Map<string, Job>()
 let seq = 0
 
-export function startJob(o: Options, title: string, cmd: string, cwd: string, after?: () => any): Job {
+export function startJob(o: Options, title: string, cmd: string, cwd: string, after?: () => any, kind?: JobKind): Job {
   const id = `${Date.now().toString(36)}${(++seq).toString(36)}`
   mkdirSync(join(o.dataDir, 'logs'), { recursive: true })
   const log = join(o.dataDir, 'logs', `${id}.log`)
-  const j: Job = { id, title, cmd, cwd, log, state: 'running', started: new Date().toISOString(), after }
+  const j: Job = { id, title, cmd, cwd, log, state: 'running', started: new Date().toISOString(), after, kind }
   const f = createWriteStream(log)
   f.write(`$ ${cmd}\n`)
   const p = spawn('/bin/zsh', ['-c', cmd], { cwd, env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
@@ -63,7 +64,7 @@ export async function waitJobs(ids: string[] | undefined, seconds = 0, lines = 4
   const list = (ids?.length ? ids.map(i => { const j = jobs.get(i); if (!j) throw new Error(`没有任务 ${i}（插件重启后旧任务只剩日志）`); return j }) : [...jobs.values()].slice(-10))
   const end = Date.now() + Math.min(seconds, 600) * 1000
   while (Date.now() < end && list.some(j => j.state === 'running')) await new Promise(r => setTimeout(r, 1000))
-  return list.map(j => ({ id: j.id, title: j.title, state: j.state, code: j.code, started: j.started, ended: j.ended, log: j.log, output: tail(j.log, lines), result: j.result }))
+  return list.map(j => ({ id: j.id, title: j.title, kind: j.kind, state: j.state, code: j.code, started: j.started, ended: j.ended, log: j.log, output: tail(j.log, lines), result: j.result }))
 }
 
 // ---------------------------------------------------------------- dependencies
@@ -130,12 +131,12 @@ export async function installDep(o: Options, id: string): Promise<Job> {
   if (d.ok) throw new Error(`${d.name} 已经装好了（${d.found ?? ''}）`)
   if (!d.install) throw new Error(`${d.name} 要用户自己装：${d.manual}`)
   if (['adb', 'ffmpeg', 'whisper', 'python'].includes(id) && !deps.find(x => x.id === 'brew')?.ok) throw new Error('先装 Homebrew（要用户自己在终端里装，会要开机密码）')
-  return startJob(o, `安装 ${d.name}`, d.install, HOME)
+  return startJob(o, `安装 ${d.name}`, d.install, HOME, undefined, 'install')
 }
 
 // ---------------------------------------------------------------- worlds
 
-export interface WorldInfo { slug: string; title: string; dir: string; packageId: string; from: string; created: string; voice?: string; audience?: string; pitch?: string }
+export interface WorldInfo { slug: string; title: string; dir: string; packageId: string; from: string; created: string; voice?: string; audience?: string; pitch?: string; session?: string; apkDir?: string }
 
 export function resolveWorld(o: Options, w: string): string {
   const dir = isAbsolute(w) ? w : w.startsWith('~/') ? join(HOME, w.slice(2)) : join(o.worldsDir, w)
@@ -187,6 +188,8 @@ export function createWorld(o: Options, a: CreateArgs) {
     cpSync(join(ex, 'SCRIPT.md'), join(dir, 'SCRIPT.md'))
     cpSync(join(ex, 'LESSON.md'), join(dir, 'WORLD.md'))
     if (existsSync(join(ex, 'ART.md'))) cpSync(join(ex, 'ART.md'), join(dir, 'ART.md'))
+    // 随示例附带的几章试玩画面：真的试玩过之前，舞台先放它们
+    if (existsSync(join(ex, 'preview'))) cpSync(join(ex, 'preview'), join(dir, 'Builds/preview'), { recursive: true })
     const cs = join(course, 'Course.cs')
     writeFileSync(cs, readFileSync(cs, 'utf8').replace(/public const string Title = "[^"]*";/, `public const string Title = ${JSON.stringify(title)};`))
   }
@@ -210,10 +213,10 @@ export async function editorFor(dir: string): Promise<{ port: number; state: str
   } catch { return undefined }
 }
 
+// --until-ready：编辑器能接命令了才返回；第一次打开要从 GitHub 取 PICO XR SDK、导入全部资源
+const openCmd = (dir: string) => `unity open "${dir}" --build-target Android --until-ready --timeout 3600 --no-banner && echo "== ready"`
 export function openWorld(o: Options, dir: string): Job {
-  // --until-ready：编辑器能接命令了才返回；第一次打开要从 GitHub 取 PICO XR SDK、导入全部资源
-  return startJob(o, `在 Unity 里打开 ${basename(dir)}`, `unity open "${dir}" --build-target Android --until-ready --timeout 3600 --no-banner && echo "== ready" && unity status --no-banner`, dir,
-    () => ({ sdk: sdkStatus(dir) }))
+  return startJob(o, `在 Unity 里打开 ${basename(dir)}`, `${openCmd(dir)} && unity status --no-banner`, dir, () => ({ sdk: sdkStatus(dir) }), 'open')
 }
 
 export function sdkStatus(dir: string) {
@@ -225,9 +228,14 @@ export function sdkStatus(dir: string) {
   return { ok: inCache, lockedCommit: version, note: inCache ? undefined : '还没取到 PICO XR SDK：工程第一次在 Unity 里打开时会从 GitHub（github.com/Pico-Developer/PICO-Unity-SDK）自动取。取不到多半是连不上 GitHub，检查网络或代理后重开工程。' }
 }
 
-export function autoplay(o: Options, dir: string, timeout = 900): Job {
-  return startJob(o, `自动试玩 ${basename(dir)}`, `zsh tools/autoplay.sh ${Math.max(60, Math.min(3600, timeout))}`, dir, () => autoplayResult(dir))
+/** openFirst：编辑器没开时先打开再试玩，一个任务做完。 */
+export function autoplay(o: Options, dir: string, timeout = 900, openFirst = false): Job {
+  return startJob(o, `自动试玩 ${basename(dir)}`, `${openFirst ? `${openCmd(dir)} && ` : ''}zsh tools/autoplay.sh ${Math.max(60, Math.min(3600, timeout))}`, dir, () => autoplayResult(dir), 'play')
 }
+const IMG = /\.(png|jpe?g|webp)$/
+const images = (d: string) => existsSync(d) ? readdirSync(d).filter(n => IMG.test(n)).sort() : []
+/** 随示例附带的预览画面（Builds/preview），还没真的试玩过时用。 */
+export const previewShots = (dir: string) => images(join(dir, 'Builds', 'preview'))
 export function autoplayResult(dir: string) {
   const d = join(dir, 'Builds', 'autoplay')
   const shots = existsSync(d) ? readdirSync(d).filter(n => n.endsWith('.png')).sort().map(n => join(d, n)) : []
@@ -236,11 +244,39 @@ export function autoplayResult(dir: string) {
   return report ? { finished: report.finished, seconds: Math.round(report.seconds), chapters: report.chapters, linesWithoutAudio: report.lines.filter((l: any) => !l.audio).map((l: any) => l.key), skippedWaits: report.skippedWaits, screenshots: shots } : { finished: false, screenshots: shots }
 }
 
-export function deploy(o: Options, dir: string, buildOnly = false, serial?: string): Job {
+const apkPath = (dir: string) => join(dir, 'Builds', `${readWorld(dir).slug}.apk`)
+const shipFile = (dir: string) => join(dir, 'Builds', 'pico-lab-ship.json')
+export interface ShipRecord { builtAt?: string; builtFor?: string; installedAt?: string; installedFor?: string; serial?: string; copiedTo?: string }
+export const readShip = (dir: string): ShipRecord => { try { return JSON.parse(readFileSync(shipFile(dir), 'utf8')) } catch { return {} } }
+/** 打包、安装成功后记一笔：哪一版课、什么时候、装进了哪台头显；设了“安装包另存到”就抄一份过去。 */
+function recordShip(dir: string, j: Job, a: { built: boolean; serial?: string; courseAt: number }) {
+  const w = readWorld(dir), apk = apkPath(dir)
+  if (j.state !== 'done' || !existsSync(apk)) return { apk: existsSync(apk) ? apk : undefined }
+  const now = new Date().toISOString(), r = readShip(dir), forV = a.built ? new Date(a.courseAt).toISOString() : r.builtFor
+  const next: ShipRecord = { ...r, ...(a.built ? { builtAt: now, builtFor: forV } : {}), ...(a.serial ? { installedAt: now, installedFor: forV, serial: a.serial } : {}) }
+  if (a.built && w.apkDir) try { mkdirSync(w.apkDir, { recursive: true }); copyFileSync(apk, join(w.apkDir, `${w.slug}.apk`)); next.copiedTo = join(w.apkDir, `${w.slug}.apk`) } catch (e) { next.copiedTo = undefined; writeFileSync(shipFile(dir), JSON.stringify(next, null, 2)); return { apk, copyError: (e as Error).message } }
+  writeFileSync(shipFile(dir), JSON.stringify(next, null, 2))
+  return { apk, ...next }
+}
+
+/** 打包（buildOnly）或打包后装进头显并启动。openFirst：编辑器没开时先打开。installed：装进了哪台（脚本只连着一台时不用给 serial，这里用来记账）。 */
+export function deploy(o: Options, dir: string, buildOnly = false, serial?: string, openFirst = false, installed?: string): Job {
   const w = readWorld(dir)
   if (PROTECTED_PACKAGES.includes(w.packageId)) throw new Error(`包名 ${w.packageId} 受保护，不能从这里装进头显`)
-  return startJob(o, `${buildOnly ? '打包' : '部署'} ${w.slug}`, `zsh tools/deploy.sh${buildOnly ? ' --build-only' : ''}${serial ? ` --serial ${JSON.stringify(serial)}` : ''}`, dir,
-    () => ({ apk: existsSync(join(dir, 'Builds', `${w.slug}.apk`)) ? join(dir, 'Builds', `${w.slug}.apk`) : undefined }))
+  const courseAt = courseChangedAt(dir)
+  const j = startJob(o, `${buildOnly ? '打包' : '部署'} ${w.slug}`, `${openFirst ? `${openCmd(dir)} && ` : ''}zsh tools/deploy.sh${buildOnly ? ' --build-only' : ''}${serial ? ` --serial ${JSON.stringify(serial)}` : ''}`, dir, undefined, 'deploy')
+  j.after = () => recordShip(dir, j, { built: true, serial: buildOnly ? undefined : serial ?? installed, courseAt })
+  return j
+}
+/** 安装包已经是最新的、头显后来才连上：只装不重打。 */
+export async function installApk(o: Options, dir: string, serial: string): Promise<Job> {
+  const w = readWorld(dir), { adb } = await devices()
+  if (PROTECTED_PACKAGES.includes(w.packageId)) throw new Error(`包名 ${w.packageId} 受保护，不能从这里装进头显`)
+  if (!adb) throw new Error('没有 adb')
+  const A = `"${adb}" -s ${JSON.stringify(serial)}`
+  const j = startJob(o, `部署 ${w.slug}`, `echo "== install" && ${A} install -r "${apkPath(dir)}" | tail -1 && (${A} shell am force-stop ${w.packageId} || true) && ${A} shell monkey -p ${w.packageId} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; echo "launched ${w.packageId}"`, dir, undefined, 'deploy')
+  j.after = () => recordShip(dir, j, { built: false, serial, courseAt: 0 })
+  return j
 }
 
 export async function devices() {
@@ -309,13 +345,107 @@ export async function scriptStatus(o: Options, dir: string) {
 }
 
 /** Everything the page shows for one world. */
-export async function worldView(o: Options, dir: string) {
+export async function worldView(o: Options, dir: string, depsOk = true) {
+  const heads = (await devices()).devices.filter(d => d.state === 'device').map(d => d.serial)
   const [check, script, editor] = await Promise.all([py(o, dir, ['tools/world.py', 'check']).then(r => asJson(r.stdout)), scriptStatus(o, dir), editorFor(dir)])
   const w = readWorld(dir)
   const apk = join(dir, 'Builds', `${w.slug}.apk`)
-  return { world: w, check, script, editor, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
-    running: [...jobs.values()].filter(j => j.cwd === dir && j.state === 'running').map(j => ({ id: j.id, title: j.title, started: j.started })),
+  return { world: w, check, script, editor, sdk: sdkStatus(dir), autoplay: autoplayResult(dir), preview: previewShots(dir), written: w.from !== 'starter' || courseChangedAt(dir) > new Date(w.created).getTime() + 2000, auto: autoState(dir, { depsOk, editor: !!editor, heads }), ship: { ...readShip(dir), heads, protected: PROTECTED_PACKAGES.includes(w.packageId) }, apk: existsSync(apk) ? { path: apk, at: statSync(apk).mtime.toISOString() } : undefined,
+    running: [...jobs.values()].filter(j => j.cwd === dir && j.state === 'running').map(j => ({ id: j.id, title: j.title, kind: j.kind, started: j.started })),
     pitch: w.pitch ?? worldMdField(dir, '一句话'), locked: existsSync(join(dir, 'Library')) || !!editor }
+}
+
+// ---------------------------------------------------------------- the flow runs by itself: open → play, and play again when the course changed
+
+/** 课改完后等这么久没有再动，才自动重新试玩（Agent 往往连着改好几个文件）。 */
+export const QUIET_SECONDS = 40
+const mtime = (p: string) => { try { return statSync(p).mtimeMs } catch { return 0 } }
+/** 台词表和章节代码最后一次改动的时间。 */
+export function courseChangedAt(dir: string): number {
+  const c = join(dir, 'Assets/PicoWorld/Scripts/Course')
+  return Math.max(mtime(join(dir, 'SCRIPT.md')), ...(existsSync(c) ? readdirSync(c).filter(n => n.endsWith('.cs')).map(n => mtime(join(c, n))) : []))
+}
+const ended = (dir: string) => [...jobs.values()].filter(j => j.cwd === dir && j.state !== 'running' && (j.kind === 'open' || j.kind === 'play' || j.kind === 'deploy'))
+
+export interface AutoState { step: 'env' | 'open' | 'play' | 'deploy' | null; ship?: 'install' | 'build' | 'install-only'; need: boolean; stale: boolean; settling: number; playedAt?: string; changedAt?: string; failed?: { kind: JobKind; id: string; title: string; ended?: string; output: string } }
+/**
+ * 下一步自动做什么：没试玩过、或课在上次试玩之后改过 → 试玩（编辑器没开先打开）；试玩走完了、课写过、安装包比课旧 → 打包，
+ * 正好连着一台头显就装进去（装过这一版就不再装）。环境没齐（env）、上一次没成功（failed）、课刚改完还没停手（settling）时不动。
+ * 配音从不自动做；受保护的包名从不打包安装。
+ */
+export function autoState(dir: string, a: { depsOk: boolean; editor: boolean; heads?: string[]; now?: number }): AutoState {
+  const now = a.now ?? Date.now(), ap = autoplayResult(dir), changed = courseChangedAt(dir), w = readWorld(dir), heads = a.heads ?? []
+  const played = ap.finished ? mtime(join(dir, 'Builds', 'autoplay', 'report.json')) : 0
+  const stale = played > 0 && changed > played
+  const need = !played || stale
+  const last = ended(dir).pop()
+  const lastBad = last && !last.dismissed && (last.state === 'failed' || (last.kind === 'play' && last.result && !last.result.finished)) ? last : undefined
+  // 试玩或打包没成功之后课又改过：值得再试一次
+  const bad = lastBad && !(lastBad.kind !== 'open' && changed > new Date(lastBad.ended ?? 0).getTime()) ? lastBad : undefined
+  const settling = played > 0 ? Math.max(0, Math.ceil(QUIET_SECONDS - (now - changed) / 1000)) : 0
+  const running = [...jobs.values()].some(j => j.cwd === dir && j.state === 'running')
+  // 值得戴上看的才往头显里装：起步课原样不装
+  const written = w.from !== 'starter' || changed > new Date(w.created).getTime() + 2000
+  const apkAt = mtime(apkPath(dir)), rec = readShip(dir), one = heads.length === 1 ? heads[0] : undefined
+  const ship: AutoState['ship'] = need || !written || PROTECTED_PACKAGES.includes(w.packageId) ? undefined
+    : !apkAt || apkAt < changed ? (one ? 'install' : 'build')
+    : one && !(rec.serial === one && rec.installedAt && new Date(rec.installedAt).getTime() >= apkAt) ? 'install-only' : undefined
+  const blocked = running || !!bad || (settling > 0 && (need ? played > 0 : !!ship))
+  const step = blocked ? null : need ? (!a.depsOk && !a.editor ? 'env' : !a.editor ? 'open' : 'play') : ship ? (ship !== 'install-only' && !a.depsOk && !a.editor ? 'env' : 'deploy') : null
+  return { step, ...(ship ? { ship } : {}), need, stale, settling: need || ship ? settling : 0, ...(played ? { playedAt: new Date(played).toISOString() } : {}), ...(changed ? { changedAt: new Date(changed).toISOString() } : {}),
+    ...(bad ? { failed: { kind: bad.kind!, id: bad.id, title: bad.title, ended: bad.ended, output: tail(bad.log, 80) } } : {}) }
+}
+
+/** 往下走一步（页面开着这个世界时自动调，也用于“重试”“再试玩一遍”）。同一个世界同时只跑一个任务。ship=false：不自动打包安装。 */
+export async function advance(o: Options, dir: string, a: { force?: 'play'; retry?: boolean; depsOk: boolean; ship?: boolean }) {
+  const busy = [...jobs.values()].find(j => j.cwd === dir && j.state === 'running')
+  if (busy) return { job: busy.id, title: busy.title, step: busy.kind }
+  const editor = !!(await editorFor(dir)), heads = (await devices()).devices.filter(d => d.state === 'device').map(d => d.serial)
+  const before = autoState(dir, { depsOk: a.depsOk, editor, heads })
+  if (a.retry) for (const j of ended(dir)) j.dismissed = true
+  const st = a.retry ? autoState(dir, { depsOk: a.depsOk, editor, heads }) : before
+  const again = a.force ?? (a.retry && before.failed?.kind === 'play' ? 'play' : undefined)
+  let step = again ? (!a.depsOk && !editor ? 'env' : 'play') : st.step ?? (a.retry && before.failed?.kind === 'open' && !editor ? (a.depsOk ? 'open' : 'env') : null)
+  if (step === 'deploy' && a.ship === false && !(a.retry && before.failed?.kind === 'deploy')) step = null
+  if (step === 'env') throw new Error('这台电脑还缺东西，先补齐环境')
+  if (!step) return { step: null }
+  const j = step === 'open' ? openWorld(o, dir) : step === 'play' ? autoplay(o, dir, 1500, !editor)
+    : st.ship === 'install-only' ? await installApk(o, dir, heads[0]) : deploy(o, dir, st.ship !== 'install', undefined, !editor, heads[0])
+  return { job: j.id, title: j.title, step }
+}
+/** “知道了”：不再提示上一次没成功的任务。 */
+export function dismissFailed(dir: string) { for (const j of ended(dir)) j.dismissed = true; return {} }
+
+// ---------------------------------------------------------------- the conversation inside the page
+
+/** 作者的话和随附说明之间的分隔；页面只显示分隔之前的部分。 */
+export const ASK_MARK = '\n\n— PICO Lab 附带的说明 —\n'
+export interface AskArgs { kind?: 'ask' | 'write' | 'voice' | 'fix'; text?: string; line?: string; shot?: string; job?: string; first?: boolean }
+/** 把作者在工作台说的一句话变成发给 Agent 的消息：会话的第一条带上世界在哪、先读什么、改完怎么核对。 */
+export function agentMessage(dir: string, a: AskArgs): { message: string; say: string } {
+  const w = readWorld(dir)
+  let say = String(a.text ?? '').trim().slice(0, 4000)
+  if (a.kind === 'write') say = '按 WORLD.md 的课纲，把整堂课写出来。'
+  if (a.kind === 'voice') say = '给这堂课配音。先告诉我要生成几段、大约花多少积分，我同意后再生成。'
+  if (a.kind === 'fix') {
+    const j = a.job ? jobs.get(a.job) : undefined
+    say = `${j ? `「${j.title.replace(/ \S+$/, '')}」` : '刚才那一步'}没有成功，帮我看看是哪里的问题，改好后再试一次。${j ? `\n\n日志最后几行：\n${tail(j.log, 40).trim().slice(-3000)}` : ''}`
+  }
+  if (!say) throw new Error('先写一句想怎么改')
+  const notes: string[] = []
+  if (a.line && /^[\w-]{1,40}$/.test(a.line)) {
+    const shot = a.shot && /^[\w.-]{1,80}$/.test(a.shot) ? [join(dir, 'Builds/autoplay', a.shot), join(dir, 'Builds/preview', a.shot)].find(p => existsSync(p)) : undefined
+    notes.push(`我正在看的是旁白 ${a.line} 这一句${shot ? `，画面截图在 ${shot}` : ''}。`)
+  }
+  if (a.first) notes.push(`这是 PICO Lab 里的世界「${w.title}」（${w.slug}），目录 ${dir}。改课之前先读目录里的 AUTHORING.md 和 ART.md；课的内容在 SCRIPT.md 和 Assets/PicoWorld/Scripts/Course/。改完用 pico_world_check 核对，再用 pico_world_autoplay 自动试玩，看截图把问题改掉。配音要花积分，没问过我不要生成；装进头显也先问我。`)
+  return { say, message: notes.length ? `${say}${ASK_MARK}${notes.join('\n')}` : say }
+}
+/** 这个世界在 DSH 里的会话（页面第一次发消息时创建）。 */
+export function setSession(dir: string, session: string) {
+  if (!/^[\w.:-]{1,120}$/.test(session)) throw new Error('会话编号不对')
+  const { dir: _d, ...w } = readWorld(dir)
+  writeFileSync(join(dir, 'world.json'), JSON.stringify({ ...w, session }, null, 2) + '\n')
+  return { session }
 }
 
 export function narrationFile(dir: string, key: string): string | undefined {
@@ -371,14 +501,13 @@ export function createFromIdea(o: Options, a: { idea?: string; from?: (typeof EX
 export function worldCards(o: Options) {
   const { worldsDir, worlds } = listWorlds(o)
   return { worldsDir, worlds: worlds.map(w => {
-    const d = join(w.dir, 'Builds', 'autoplay')
-    const shots = existsSync(d) ? readdirSync(d).filter(n => n.endsWith('.png')).sort() : []
-    const cover = shots.find(n => /_ghost\.png$/.test(n)) ?? shots.find(n => !/_title\d+\.png$/.test(n)) ?? shots[0]
-    return { ...w, shots: shots.length, cover, pitch: w.pitch ?? worldMdField(w.dir, '一句话') }
+    const real = images(join(w.dir, 'Builds', 'autoplay')), shots = real.length ? real : previewShots(w.dir)
+    const cover = shots.find(n => /_ghost\.\w+$/.test(n)) ?? shots.find(n => !/_title\d+\.\w+$/.test(n)) ?? shots[0]
+    return { ...w, shots: real.length, cover, coverFrom: real.length ? 'shot' : 'preview', pitch: w.pitch ?? worldMdField(w.dir, '一句话') }
   }).sort((a, b) => String(b.created).localeCompare(String(a.created))) }
 }
 
-export interface UpdateArgs { title?: string; audience?: string; pitch?: string; slug?: string; packageId?: string }
+export interface UpdateArgs { title?: string; audience?: string; pitch?: string; slug?: string; packageId?: string; apkDir?: string }
 const edit = (p: string, f: (s: string) => string) => { if (!existsSync(p)) return; const s = readFileSync(p, 'utf8'), n = f(s); if (n !== s) writeFileSync(p, n) }
 const unityEsc = (s: string) => `"${[...s].map(c => c.charCodeAt(0) < 128 ? c : `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`).join('').replace(/"/g, '\\"')}"`
 
@@ -390,6 +519,7 @@ export function updateWorld(o: Options, dir: string, a: UpdateArgs) {
   if (a.title !== undefined) { const t = text(a.title, 40); if (!t) throw new Error('课名不能空着'); w.title = t }
   if (a.audience !== undefined) { const t = text(a.audience, 40); if (t) w.audience = t; else delete w.audience }
   if (a.pitch !== undefined) { const t = text(a.pitch, 120); if (t) w.pitch = t; else delete w.pitch }
+  if (a.apkDir !== undefined) { let t = text(a.apkDir, 400); if (t.startsWith('~/')) t = join(HOME, t.slice(2)); if (t && !isAbsolute(t)) throw new Error('写完整的文件夹路径，比如 ~/Desktop'); if (t) w.apkDir = t; else delete w.apkDir }
   const slug = a.slug !== undefined ? String(a.slug).trim().toLowerCase() : w.slug
   let packageId = a.packageId !== undefined ? String(a.packageId).trim() : w.packageId
   if (slug !== w.slug && a.packageId === undefined && w.packageId === `com.picoworld.${w.slug.replace(/-/g, '')}`) packageId = `com.picoworld.${slug.replace(/-/g, '')}`
