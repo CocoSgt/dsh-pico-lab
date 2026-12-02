@@ -214,7 +214,10 @@ export async function editorFor(dir: string): Promise<{ port: number; state: str
 }
 
 // --until-ready：编辑器能接命令了才返回；第一次打开要从 GitHub 取 PICO XR SDK、导入全部资源
-const openCmd = (dir: string) => `unity open "${dir}" --build-target Android --until-ready --timeout 3600 --no-banner && echo "== ready"`
+// 同一时间只让一个编辑器去 GitHub 取包：两个工程同时取 PICO XR SDK 时，Unity 的包管理会撞车（git update-ref … nonexistent object），
+// 弹出“Unity Package Manager Error”。锁放在用户级缓存目录，桌面版和别的 DSH 实例共用；持锁进程不在了就清掉。
+const OPEN_LOCK = join(HOME, 'Library', 'Caches', 'pico-lab', 'unity-open.lock')
+const openCmd = (dir: string) => `( mkdir -p "${dirname(OPEN_LOCK)}"; w=0; while ! mkdir "${OPEN_LOCK}" 2>/dev/null; do p=$(cat "${OPEN_LOCK}/pid" 2>/dev/null); if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "${OPEN_LOCK}"; continue; fi; [ $w = 0 ] && echo "== 另一个 Unity 正在取包，等它取完再打开"; w=1; sleep 5; done; echo $$ > "${OPEN_LOCK}/pid"; trap 'rm -rf "${OPEN_LOCK}"' EXIT; unity open "${dir}" --build-target Android --until-ready --timeout 3600 --no-banner ) && echo "== ready"`
 export function openWorld(o: Options, dir: string): Job {
   return startJob(o, `在 Unity 里打开 ${basename(dir)}`, `${openCmd(dir)} && unity status --no-banner`, dir, () => ({ sdk: sdkStatus(dir) }), 'open')
 }
