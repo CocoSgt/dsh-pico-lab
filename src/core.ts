@@ -526,7 +526,7 @@ export const WRITE_RULES = [
   '写法：',
   '1. 先读 AUTHORING.md 和 ART.md，再按这句话写 WORLD.md 课纲（4–8 节，每节一个动作，动作本身就是那个概念），然后写 SCRIPT.md 和 Assets/PicoWorld/Scripts/Course/ 里的章节，排进 Course.cs 的 Order。',
   '2. 直入主题：开场（ChIntro）一句话点题、一个画面，然后直接进第一节讲内容。不要写“教你怎么用”的章节（碰一下、捏一下、搬一下这种练习），也不要在旁白里教操作；交互要让人下意识就会：物件自己会迎向手、会比划，等久了才有虚影手示范和一句邀请。',
-  '3. 背景跟着主题走：在 Course.cs 的 Theme 选 Nature（自然）、Blueprint（蓝图）、Chalkboard（黑板）、Ocean（深海）或 Night（夜空）里最贴的一个，BackdropLines 换成这个主题里的词句。不要默认用星空。',
+  '3. 背景为这堂课专门做：先想这堂课发生在什么地方（四季→一片原野、一棵随季节变色的树、太阳的高低；光合作用→叶片里面；杠杆→工地或蓝图），再在 Course.cs 用 Look 调天空、光、雾和漂浮的粒子，用 Scenery 搭远景，讲到哪一节背景可以跟着变。现成的 Look.Nature / Blueprint / Chalkboard / Ocean / Night 只是起点，不要原样套用，更不要默认星空。做法见 ART.md“背景”。',
   '4. 写完用 pico_world_check 核对，用 pico_world_autoplay 自动试玩，看截图把问题改掉。配音要花积分，没问过我不要生成；装进头显由页面自动做，你不用管。',
 ].join('\n')
 

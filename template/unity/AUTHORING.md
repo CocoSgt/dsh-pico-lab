@@ -8,7 +8,7 @@
 |---|---|---|
 | `WORLD.md` | 课纲：对象、声音、每章的动作和要讲清的事 | 先写它 |
 | `SCRIPT.md` | 台词表，每句旁白一行，唯一来源 | 写课时改 |
-| `Assets/PicoWorld/Scripts/Course/Course.cs` | 课名、背景主题（Theme）、章节顺序、远景里的句子 | 写课时改 |
+| `Assets/PicoWorld/Scripts/Course/Course.cs` | 课名、背景（Look、Scenery）、章节顺序、远景里的句子 | 写课时改 |
 | `Assets/PicoWorld/Scripts/Course/Ch*.cs` | 每章一个类 | 写课时改 |
 | `Assets/PicoWorld/Resources/Narration/<key>.wav` | 每句旁白一个文件，名字就是台词的 key | 生成后放进来 |
 | `Assets/PicoWorld/Scripts/Core/` | 课程框架：Lesson、Art、手、可交互物、背景 | 一般不改 |
@@ -68,7 +68,7 @@ public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英�
   - `Dial`：捏住转腕，`value` 0..1。
 - **画面**（`Core/Art.cs`，规范见 `ART.md`）：`Art.Tile` 字牌、`Art.Plate` 圆角底板、`Art.Label` 文字、`Art.Rule` 细光线、`Art.Stroke` 连线、`Art.Slab` 圆角块；颜色只用色板（`Art.Slate`、`Art.Paper`、`Art.Amber`、`Art.Azure`…），发光只给细的东西（`Art.Lit`）；动效 `Art.Arrive`、`Art.Leave`、`Art.Tween`、`Art.Breath`。`Burst.Spawn` 一小撮光尘，`Wobble` 被戳时弹一下。
 - **音效**：`L.Sfx("snap" | "pop" | "whoosh" | "error" | "done", pitch, volume)`，文件在 `Resources/SFX`（`tools/make_sfx.py` 合成）。
-- **背景**：`Course.Theme` 选整个空间的样子，跟着主题走，不要默认夜空：`Nature`（自然：天光、远山、草籽，适合四季、植物、地理）、`Blueprint`（蓝图：深蓝网格和尺寸线，适合机械、物理、工程）、`Chalkboard`（黑板：粉笔线和涂写，适合数学、语文、历史）、`Ocean`（深海：光柱、上浮颗粒，适合海洋、生物、水）、`Night`（夜空：星尘和远处的句子，适合宇宙、语言、AI）。各主题什么样见 ART.md。远景里的淡字来自 `Course.BackdropLines`，换成这个主题里的词句；天空、中景粒子由 WorldSetup 按主题生成；背景音乐是 `Resources/Audio/ambient.wav`（自带一段 -18 LUFS 的无缝循环，想换就覆盖它，或用 `tools/make_ambient.py` 合成）。
+- **背景**：每堂课专门做一个贴题的背景，不套模板、不默认夜空。先想这堂课发生在什么地方（四季→一片原野、一棵随季节变色的树、太阳的高低；光合作用→叶片里面；杠杆→工地），再在 `Course.cs` 用 `Look` 调天空、环境光、雾、漂浮的粒子，用 `Scenery` 搭远景（剪影、远处的大物件、光柱、太阳月亮），讲到哪一节背景可以跟着变。现成的 `Look.Nature / Blueprint / Chalkboard / Ocean / Night` 只是起点（`Look.Nature.With(l => …)` 在它上面改）。做法和完整例子见 ART.md。远景里的淡字来自 `Course.BackdropLines`；背景音乐是 `Resources/Audio/ambient.wav`（自带一段 -18 LUFS 的无缝循环，想换就覆盖它，或用 `tools/make_ambient.py` 合成）。
 
 ### 课的调性（这套框架默认的）
 
@@ -80,8 +80,8 @@ public class Ch2Sort : Chapter            // 类名 Ch<序号><英文名>，英�
 
 ## 流程
 
-1. 写 `WORLD.md` 课纲（4–8 节，每节一个动作）、`SCRIPT.md` 台词表；在 `Course.cs` 选 `Theme`。
-2. 写章节代码，`Course.cs` 排顺序。
+1. 写 `WORLD.md` 课纲（4–8 节，每节一个动作，写上这堂课发生在什么地方）、`SCRIPT.md` 台词表。
+2. 写章节代码，`Course.cs` 排顺序，按课做背景（`Look`、`Scenery`）。
 3. `python3 tools/world.py check`：台词表、代码、录音三方核对（key 重复、字幕不一致、缺录音）。
 4. `tools/autoplay.sh`：在打开的 Unity 编辑器里自动试玩整堂课（等手的地方用模拟手靠近、虚影手示范，再自动跳过；3 倍速，静音；有 cue 的等待多截 `_near`、`_ghost` 两张），每句旁白截一张图到 `Builds/autoplay/`，最后给出 `report.json` 和控制台错误。**看截图**：字幕有没有压住要碰的东西、东西是不是在伸手范围、一屏是不是只有一处琥珀。
 5. 配音：`python3 tools/world.py lines` 生成 `audio-src/lines.json` 和每章一份 Seed Audio 1.5 提示词（`audio-src/prompt_<章>.txt`）。每章一次生成整段（句间留两秒），第一章定下音色后，截一句做 `audio-src/voice_ref.wav`，后面每章都带它当参考音频，全程一个声音。生成会花积分，先问作者。
